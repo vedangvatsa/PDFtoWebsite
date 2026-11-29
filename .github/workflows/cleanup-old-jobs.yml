@@ -2,9 +2,9 @@ name: Cleanup old jobs (30+ days)
 
 on:
   workflow_dispatch:
-  # Optional weekly safety net (light if table already clean)
-  schedule:
-    - cron: '0 4 * * 0' # Sunday 04:00 UTC
+  # Cron disabled to protect Supabase free-tier Disk IO budget
+  # schedule:
+  #   - cron: '0 4 * * 0' # Sunday 04:00 UTC
 
 jobs:
   cleanup:
