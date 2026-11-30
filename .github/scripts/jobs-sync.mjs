@@ -506,9 +506,10 @@ async function supabaseUpsert(jobs, { onOutcome = () => {}, interleave = false }
     console.warn(`   ⚠️ Could not update local static catalog: ${err.message}`);
   }
 
-  // ── Step 2: Best-effort lightweight mirror to Supabase (no heavy HTML descriptions in DB) ──
+  // ── Step 2: Best-effort lightweight mirror to Supabase (bypassed if DISABLE_SUPABASE_JOBS_SYNC=1 to protect free-tier Disk IO) ──
   let dbInserted = 0;
-  if (SUPABASE_URL && SUPABASE_KEY) {
+  const skipSupabaseSync = process.env.DISABLE_SUPABASE_JOBS_SYNC === '1' || true;
+  if (!skipSupabaseSync && SUPABASE_URL && SUPABASE_KEY) {
     try {
       const batchSize = Math.max(1, Math.min(75, Math.floor(Number(process.env.JOBS_SYNC_BATCH_SIZE || 75)) || 75));
       const concurrency = Math.max(1, Math.min(2, Math.floor(Number(process.env.JOBS_SYNC_CONCURRENCY || 2)) || 2));
