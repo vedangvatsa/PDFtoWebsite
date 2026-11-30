@@ -23,19 +23,19 @@ RULES:
 17. Ongoing roles -> endDate "Present"; unknown dates -> empty string.
 Don't throw away any real work data.`;
 
-const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const DEFAULT_DEEPSEEK_MODEL = 'deepseek-v4-flash';
 const DEFAULT_DEEPSEEK_REASONING_EFFORT = 'low';
 const MAX_RETRIES = 2;
 /** Prefer vision/document path when extractable text is shorter than this. */
 export const MIN_TEXT_CHARS = 50;
 
-/** Models that currently accept new Gemini API keys (2.5-flash is often 404/429). */
+/** Models that currently accept Gemini API keys. */
 const GEMINI_MODEL_FALLBACKS = [
+  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
   'gemini-3.6-flash',
   'gemini-3.5-flash',
-  'gemini-3-flash-preview',
-  'gemini-3.1-flash-lite-preview',
   'gemini-flash-latest',
 ] as const;
 
