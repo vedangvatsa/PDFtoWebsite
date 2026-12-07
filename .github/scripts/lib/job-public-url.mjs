@@ -337,6 +337,11 @@ export async function assertJobUrlLive(url, { timeoutMs = 12_000, allowNetworkFa
       if (loc) {
         const next = loc.startsWith('http') ? loc : new URL(loc, url).href;
         if (next.startsWith('https://cvin.bio/')) {
+          const nextPath = new URL(next).pathname.replace(/\/+$/, '');
+          const origPath = new URL(url).pathname.replace(/\/+$/, '');
+          if (nextPath !== origPath && nextPath.split('/').filter(Boolean).length < 2) {
+            return { ok: false, status: res.status, reason: `redirected_to_${nextPath || '/'}` };
+          }
           res = await fetch(next, {
             method: 'GET',
             redirect: 'manual',
