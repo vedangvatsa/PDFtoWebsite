@@ -205,6 +205,23 @@ async function fetchJobsPage({ days, limit, label }) {
 }
 
 async function fetchUnpostedJobs() {
+  const staticJobs = [];
+  for (let i = 0; i < 4; i++) {
+    const shardPath = path.join(process.cwd(), 'public', 'data', `jobs-${i}.json`);
+    if (fs.existsSync(shardPath)) {
+      const rows = JSON.parse(fs.readFileSync(shardPath, 'utf8'));
+      for (const r of rows) {
+        if (Array.isArray(r.tags) && r.tags.includes('curated-jd') && !r.telegram_posted_at && shouldListJobOnBoard(r)) {
+          staticJobs.push(r);
+        }
+      }
+    }
+  }
+  if (staticJobs.length > 0) {
+    console.log(`  Loaded ${staticJobs.length} curated jobs from static shards`);
+    return staticJobs;
+  }
+
   // Pass 1: ultra-light
   let jobs = await fetchJobsPage({
     days: FETCH_DAYS,

@@ -328,6 +328,23 @@ async function fetchByCompanyNames(names) {
 }
 
 async function fetchJobs() {
+  const staticJobs = [];
+  for (let i = 0; i < 4; i++) {
+    const shardPath = path.join(process.cwd(), 'public', 'data', `jobs-${i}.json`);
+    if (fs.existsSync(shardPath)) {
+      const rows = JSON.parse(fs.readFileSync(shardPath, 'utf8'));
+      for (const r of rows) {
+        if (Array.isArray(r.tags) && r.tags.includes('curated-jd')) {
+          staticJobs.push(r);
+        }
+      }
+    }
+  }
+  if (staticJobs.length > 0) {
+    console.log(`  Loaded ${staticJobs.length} curated jobs from static shards`);
+    return staticJobs;
+  }
+
   const byUrl = new Map();
 
   // Pass 1: recent jobs (cheap date-range scan)
