@@ -506,6 +506,37 @@ async function supabaseUpsert(jobs, { onOutcome = () => {}, interleave = false }
     console.warn(`   ⚠️ Could not update local static catalog: ${err.message}`);
   }
 
+  // Update public/data/jobs-*.json shards for Telegram & static consumers
+  try {
+    const dataDir = path.join(process.cwd(), 'public', 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const existing = [];
+    for (let i = 0; i < 4; i++) {
+      const sp = path.join(dataDir, `jobs-${i}.json`);
+      if (fs.existsSync(sp)) {
+        try { existing.push(...JSON.parse(fs.readFileSync(sp, 'utf8'))); } catch {}
+      }
+    }
+    const cutoffMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const byKey = new Map();
+    for (const j of [...newJobs, ...existing]) {
+      const ts = new Date(j.created_at || j.published_at || Date.now()).getTime();
+      if (Number.isFinite(ts) && ts < cutoffMs) continue;
+      const key = j.external_id || j.apply_url || j.id;
+      if (key && !byKey.has(key)) byKey.set(key, j);
+    }
+    const merged = [...byKey.values()];
+    const index = merged.map(({ description, ...rest }) => rest);
+    fs.writeFileSync(path.join(dataDir, 'jobs-index.json'), JSON.stringify(index));
+    const shardSize = Math.ceil(merged.length / 4) || 1;
+    for (let i = 0; i < 4; i++) {
+      fs.writeFileSync(path.join(dataDir, `jobs-${i}.json`), JSON.stringify(merged.slice(i * shardSize, (i + 1) * shardSize)));
+    }
+    console.log(`   📦 Updated public/data/jobs-*.json (${merged.length} jobs)`);
+  } catch (err) {
+    console.warn(`   ⚠️ Could not update public/data/jobs-*.json: ${err.message}`);
+  }
+
   // ── Step 2: Best-effort lightweight mirror to Supabase (bypassed if DISABLE_SUPABASE_JOBS_SYNC=1 to protect free-tier Disk IO) ──
   let dbInserted = 0;
   const skipSupabaseSync = process.env.DISABLE_SUPABASE_JOBS_SYNC === '1' || true;

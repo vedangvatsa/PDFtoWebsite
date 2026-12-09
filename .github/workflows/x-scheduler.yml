@@ -79,7 +79,7 @@ jobs:
 
       - name: Commit and push refreshed jobs catalog
         run: |
-          git add content/jobs-runtime.json content/job-description-shards/ content/companies-runtime.json
+          git add content/jobs-runtime.json content/job-description-shards/ content/companies-runtime.json public/data/jobs-*.json
           if ! git diff --staged --quiet; then
             git commit -m "chore(jobs): update static jobs catalog and shards [skip ci]"
             for i in 1 2 3 4 5; do
