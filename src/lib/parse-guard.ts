@@ -1197,7 +1197,7 @@ export function nameToProfileSlug(name: string): string {
         ].includes(p)
     );
   if (!parts.length) return 'profile';
-  return parts.slice(0, 3).join('-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'profile';
+  return parts[0].slice(0, 40) || 'profile';
 }
 
 export function splitSkills(skills: unknown[] | null | undefined): string[] {
