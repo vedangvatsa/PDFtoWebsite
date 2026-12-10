@@ -6,7 +6,7 @@ import MicroFooter from '@/components/micro-footer';
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://cvin.bio';
 
 export const metadata: Metadata = {
-  title: 'CVin.Bio Developer Resources — API Docs, OpenAPI Spec, MCP Server & Webhooks',
+  title: 'Developer Docs — API, OpenAPI, MCP & Webhooks',
   description:
     'Official developer documentation for CVin.Bio: REST API endpoints for curated tech jobs, news, and profiles; OpenAPI 3.1 spec; MCP server over Streamable HTTP; webhooks; auth metadata.',
   alternates: { canonical: `${siteUrl}/docs` },
