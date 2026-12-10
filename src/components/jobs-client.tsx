@@ -413,16 +413,10 @@ export default function JobsClient({
           </div>
         </div>
 
-        {/* Job count */}
-        {!loading && (
+        {/* Degraded notice */}
+        {!loading && degraded && (
           <p className="text-xs font-semibold text-zinc-400 mb-4 uppercase tracking-wider">
-            {degraded
-              ? 'Openings did not load'
-              : `${total.toLocaleString()} ${
-                  isFellowships
-                    ? total === 1 ? 'fellowship' : 'fellowships'
-                    : total === 1 ? 'job' : 'jobs'
-                } found`}
+            Openings did not load
           </p>
         )}
 
