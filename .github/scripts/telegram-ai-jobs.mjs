@@ -10,8 +10,8 @@
 //      SUPABASE_URL, SUPABASE_KEY
 // Usage: node telegram-ai-jobs.mjs [--dry-run]
 
-import { readFileSync, writeFileSync, existsSync } from 'fs';
-import { resolve, dirname } from 'path';
+import fs, { readFileSync, writeFileSync, existsSync } from 'fs';
+import path, { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 dotenv.config({ path: '.env.local' });

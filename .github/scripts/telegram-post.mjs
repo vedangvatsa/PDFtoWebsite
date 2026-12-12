@@ -8,6 +8,8 @@ import dotenv from 'dotenv';
 dotenv.config({ path: '.env.local' });
 dotenv.config();
 
+import fs from 'fs';
+import path from 'path';
 import { supabaseFetch, restUrl } from './supabase-fetch.mjs';
 import {
   companyToSlug as companyToSlugShared,
