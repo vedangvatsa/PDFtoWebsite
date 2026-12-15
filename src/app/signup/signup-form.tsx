@@ -11,17 +11,10 @@ import { GoogleIcon } from '@/components/google-icon';
 import { EMAIL_OTP_LENGTH, friendlyAuthError, isInAppBrowser, normalizeEmailOtp } from '@/lib/auth-utils';
 import { useUser } from '@/auth';
 import { createClient } from '@/utils/supabase/client';
+import { postAuthOtp } from '@/lib/auth-otp-client';
 import { Mail, AlertTriangle, ExternalLink } from 'lucide-react';
 import posthog from 'posthog-js';
 import { AUTH_EVENTS } from '@/lib/posthog-events';
-
-function emailRedirectTo(): string {
-  const origin =
-    process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, '') ||
-    (typeof window !== 'undefined' ? window.location.origin : 'https://cvin.bio');
-  // auth_method is preserved through callback success redirects for analytics
-  return `${origin}/auth/callback?next=${encodeURIComponent('/editor')}&auth_method=email_link`;
-}
 
 export default function SignUpForm() {
   const [email, setEmail] = useState('');
@@ -111,19 +104,10 @@ export default function SignUpForm() {
   const handleSendEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
-    const supabase = createClient();
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: {
-        // Used by email templates that include {{ .RedirectTo }} / confirmation URL base
-        emailRedirectTo: emailRedirectTo(),
-        // Allow visitors on the signup page to create accounts
-        shouldCreateUser: true,
-      },
-    });
-    if (error) {
-      posthog.capture(AUTH_EVENTS.MAGIC_LINK_FAILED, { error: error.message, from: fromParam || 'direct' });
-      toast({ variant: 'destructive', title: 'Error', description: friendlyAuthError(error.message) });
+    const result = await postAuthOtp({ action: 'send', email, create: true });
+    if (!result.ok) {
+      posthog.capture(AUTH_EVENTS.MAGIC_LINK_FAILED, { error: result.message, from: fromParam || 'direct' });
+      toast({ variant: 'destructive', title: 'Error', description: friendlyAuthError(result.message) });
     } else {
       posthog.capture(AUTH_EVENTS.MAGIC_LINK_SENT, { from: fromParam || 'direct' });
       setEmailSent(true);
@@ -143,25 +127,16 @@ export default function SignUpForm() {
       return;
     }
     setIsVerifying(true);
-    const supabase = createClient();
-
-    // Try email then signup — new users often need type=signup after confirm templates
-    let lastError: { message: string } | null = null;
-    for (const type of ['email', 'signup', 'magiclink'] as const) {
-      const { error } = await supabase.auth.verifyOtp({ email, token, type });
-      if (!error) {
-        // auth_completed is fired once by AuthMethodTracker via ?auth_method=otp
-        posthog.capture(AUTH_EVENTS.OTP_VERIFIED, { from: fromParam || 'direct' });
-        router.push('/editor?auth_method=otp');
-        return;
-      }
-      lastError = error;
-      const msg = error.message.toLowerCase();
-      if (msg.includes('expired')) break;
+    const result = await postAuthOtp({ action: 'verify', email, token });
+    if (result.ok) {
+      // auth_completed is fired once by AuthMethodTracker via ?auth_method=otp
+      posthog.capture(AUTH_EVENTS.OTP_VERIFIED, { from: fromParam || 'direct' });
+      router.push('/editor?auth_method=otp');
+      return;
     }
 
     posthog.capture(AUTH_EVENTS.MAGIC_LINK_FAILED, {
-      error: lastError?.message || 'verify_failed',
+      error: result.message,
       is_otp: true,
       from: fromParam || 'direct',
     });
@@ -169,7 +144,7 @@ export default function SignUpForm() {
       variant: 'destructive',
       title: 'Invalid code',
       description:
-        friendlyAuthError(lastError?.message || '') ||
+        friendlyAuthError(result.message) ||
         'The code you entered is invalid or has expired. Request a new one.',
     });
     setIsVerifying(false);

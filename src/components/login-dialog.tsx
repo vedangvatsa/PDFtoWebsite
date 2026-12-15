@@ -17,16 +17,10 @@ import { Icons } from '@/components/icons';
 import { GoogleIcon } from '@/components/google-icon';
 import { EMAIL_OTP_LENGTH, friendlyAuthError, normalizeEmailOtp } from '@/lib/auth-utils';
 import { createClient } from '@/utils/supabase/client';
+import { postAuthOtp } from '@/lib/auth-otp-client';
 import { Mail } from 'lucide-react';
 import posthog from 'posthog-js';
 import { AUTH_EVENTS } from '@/lib/posthog-events';
-
-function emailRedirectTo(): string {
-  const origin =
-    process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, '') ||
-    (typeof window !== 'undefined' ? window.location.origin : 'https://cvin.bio');
-  return `${origin}/auth/callback?next=${encodeURIComponent('/editor')}&auth_method=email_link`;
-}
 
 export function LoginDialog({
   trigger,
@@ -48,18 +42,10 @@ export function LoginDialog({
   const handleSendEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
-    const supabase = createClient();
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: {
-        emailRedirectTo: emailRedirectTo(),
-        // Allow users to sign in or create an account via OTP
-        shouldCreateUser: allowSignup,
-      },
-    });
-    if (error) {
-      posthog.capture(AUTH_EVENTS.MAGIC_LINK_FAILED, { error: error.message, from: 'login_dialog' });
-      toast({ variant: 'destructive', title: 'Error', description: friendlyAuthError(error.message) });
+    const result = await postAuthOtp({ action: 'send', email, create: allowSignup });
+    if (!result.ok) {
+      posthog.capture(AUTH_EVENTS.MAGIC_LINK_FAILED, { error: result.message, from: 'login_dialog' });
+      toast({ variant: 'destructive', title: 'Error', description: friendlyAuthError(result.message) });
     } else {
       posthog.capture(AUTH_EVENTS.MAGIC_LINK_SENT, { from: 'login_dialog' });
       setEmailSent(true);
@@ -79,29 +65,23 @@ export function LoginDialog({
       return;
     }
     setIsVerifying(true);
-    const supabase = createClient();
-    let lastError: { message: string } | null = null;
-    for (const type of ['email', 'signup', 'magiclink'] as const) {
-      const { error } = await supabase.auth.verifyOtp({ email, token, type });
-      if (!error) {
-        // auth_completed is fired once by AuthMethodTracker via ?auth_method=otp
-        posthog.capture(AUTH_EVENTS.OTP_VERIFIED, { from: 'login_dialog' });
-        setOpen(false);
-        router.push('/editor?auth_method=otp');
-        return;
-      }
-      lastError = error;
-      if (error.message.toLowerCase().includes('expired')) break;
+    const result = await postAuthOtp({ action: 'verify', email, token });
+    if (result.ok) {
+      // auth_completed is fired once by AuthMethodTracker via ?auth_method=otp
+      posthog.capture(AUTH_EVENTS.OTP_VERIFIED, { from: 'login_dialog' });
+      setOpen(false);
+      router.push('/editor?auth_method=otp');
+      return;
     }
     posthog.capture(AUTH_EVENTS.MAGIC_LINK_FAILED, {
-      error: lastError?.message || 'verify_failed',
+      error: result.message,
       is_otp: true,
       from: 'login_dialog',
     });
     toast({
       variant: 'destructive',
       title: 'Invalid code',
-      description: friendlyAuthError(lastError?.message || '') || 'Invalid or expired code.',
+      description: friendlyAuthError(result.message) || 'Invalid or expired code.',
     });
     setIsVerifying(false);
   };
