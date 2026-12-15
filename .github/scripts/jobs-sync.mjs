@@ -10,7 +10,7 @@ import { createOriginalJobFetcher } from './lib/fetch-original-job.mjs';
 import { AI_COMPANIES, AI_COMPANY_IDS, AI_SOURCES, collectAiCompanyJobs, interleaveAiCompanies, aiCompanyId } from './lib/ai-company-jobs.mjs';
 import { SOURCE_DESCRIPTION_MAX_ROWS } from '../../src/lib/source-job-description.mjs';
 import { spawnSync } from 'child_process';
-import { readFileSync, writeFileSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -43,6 +43,12 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
   console.error('Missing SUPABASE_URL or SUPABASE_KEY');
   process.exit(1);
 }
+
+/** Live board inventory is content/jobs-runtime.json; Supabase jobs mirror is off by default. */
+const STATIC_JOBS_PRIMARY =
+  process.env.JOBS_STATIC_CATALOG_PRIMARY === '1' ||
+  process.env.DISABLE_SUPABASE_JOBS_SYNC === '1' ||
+  true;
 
 const knownCompaniesPath = resolve(__dirname, '../../src/lib/valid-companies.json');
 const KNOWN_COMPANY_SLUGS = new Set(
@@ -288,8 +294,11 @@ async function fetchExistingKeys() {
     }
   }
 
-  // If Supabase credentials are missing or we already have local inventory, return
   if (!SUPABASE_URL || !SUPABASE_KEY) {
+    return { allHashes, allExternalIds, usedByCompany };
+  }
+  if (STATIC_JOBS_PRIMARY && process.env.JOBS_SYNC_SUPABASE_INVENTORY !== '1') {
+    console.log(`   📂 Static catalog primary — dedup keys from local file only (${allExternalIds.size} external_ids)`);
     return { allHashes, allExternalIds, usedByCompany };
   }
 
@@ -508,13 +517,13 @@ async function supabaseUpsert(jobs, { onOutcome = () => {}, interleave = false }
 
   // Update public/data/jobs-*.json shards for Telegram & static consumers
   try {
-    const dataDir = path.join(process.cwd(), 'public', 'data');
-    fs.mkdirSync(dataDir, { recursive: true });
+    const dataDir = join(process.cwd(), 'public', 'data');
+    mkdirSync(dataDir, { recursive: true });
     const existing = [];
     for (let i = 0; i < 4; i++) {
-      const sp = path.join(dataDir, `jobs-${i}.json`);
-      if (fs.existsSync(sp)) {
-        try { existing.push(...JSON.parse(fs.readFileSync(sp, 'utf8'))); } catch {}
+      const sp = join(dataDir, `jobs-${i}.json`);
+      if (existsSync(sp)) {
+        try { existing.push(...JSON.parse(readFileSync(sp, 'utf8'))); } catch {}
       }
     }
     const cutoffMs = Date.now() - 30 * 24 * 60 * 60 * 1000;
@@ -527,10 +536,10 @@ async function supabaseUpsert(jobs, { onOutcome = () => {}, interleave = false }
     }
     const merged = [...byKey.values()];
     const index = merged.map(({ description, ...rest }) => rest);
-    fs.writeFileSync(path.join(dataDir, 'jobs-index.json'), JSON.stringify(index));
+    writeFileSync(join(dataDir, 'jobs-index.json'), JSON.stringify(index));
     const shardSize = Math.ceil(merged.length / 4) || 1;
     for (let i = 0; i < 4; i++) {
-      fs.writeFileSync(path.join(dataDir, `jobs-${i}.json`), JSON.stringify(merged.slice(i * shardSize, (i + 1) * shardSize)));
+      writeFileSync(join(dataDir, `jobs-${i}.json`), JSON.stringify(merged.slice(i * shardSize, (i + 1) * shardSize)));
     }
     console.log(`   📦 Updated public/data/jobs-*.json (${merged.length} jobs)`);
   } catch (err) {
@@ -539,7 +548,7 @@ async function supabaseUpsert(jobs, { onOutcome = () => {}, interleave = false }
 
   // ── Step 2: Best-effort lightweight mirror to Supabase (bypassed if DISABLE_SUPABASE_JOBS_SYNC=1 to protect free-tier Disk IO) ──
   let dbInserted = 0;
-  const skipSupabaseSync = process.env.DISABLE_SUPABASE_JOBS_SYNC === '1' || true;
+  const skipSupabaseSync = STATIC_JOBS_PRIMARY;
   if (!skipSupabaseSync && SUPABASE_URL && SUPABASE_KEY) {
     try {
       const batchSize = Math.max(1, Math.min(75, Math.floor(Number(process.env.JOBS_SYNC_BATCH_SIZE || 75)) || 75));
@@ -2723,13 +2732,17 @@ async function main() {
   const startTime = Date.now();
 
   console.log('\n═══ Archive expired source descriptions (>30d) ═══');
-  try {
-    const preRetention = spawnSync(process.execPath, [join(__dirname, 'import-original-job-descriptions.mjs')], {
-      env: process.env, stdio: 'inherit', timeout: 10 * 60 * 1000,
-    });
-    if (preRetention.status !== 0) console.warn('  ⚠️ Initial expired-description archive failed, proceeding anyway');
-  } catch (err) {
-    console.warn(`  ⚠️ Failed running pre-sync retention: ${err.message}`);
+  if (STATIC_JOBS_PRIMARY && process.env.JOBS_SYNC_SOURCE_IMPORT !== '1') {
+    console.log('⏭ Skipping Supabase source-description archive (static catalog primary)');
+  } else {
+    try {
+      const preRetention = spawnSync(process.execPath, [join(__dirname, 'import-original-job-descriptions.mjs')], {
+        env: process.env, stdio: 'inherit', timeout: 10 * 60 * 1000,
+      });
+      if (preRetention.status !== 0) console.warn('  ⚠️ Initial expired-description archive failed, proceeding anyway');
+    } catch (err) {
+      console.warn(`  ⚠️ Failed running pre-sync retention: ${err.message}`);
+    }
   }
 
   // Dedicated, reviewed AI-employer feeds get the first share of the same
@@ -2811,35 +2824,54 @@ async function main() {
   // remote-first filters, so they are disabled for the bounded free-tier feed.
   console.log('\n⏭ Phase 4: Regional direct importers disabled');
 
-  // Cleanup old jobs
-  // Use the single guarded implementation: the old local copy deleted
-  // curated pages and Telegram-posted links as well as expired thin rows.
-  const cleanup = spawnSync(process.execPath, [join(__dirname, 'cleanup-old-jobs.mjs')], {
-    env: process.env, stdio: 'inherit', timeout: 10 * 60 * 1000,
-  });
-  if (cleanup.status !== 0) throw new Error('Guarded job cleanup failed');
-
-  // Rebuild /companies directory table (cheap page reads; see rebuild-companies.mjs)
-  console.log('\n═══ Rebuild companies directory ═══');
-  try {
-    const script = join(__dirname, 'rebuild-companies.mjs');
-    const r = spawnSync(process.execPath, [script], {
-      env: process.env,
-      stdio: 'inherit',
-      timeout: 10 * 60 * 1000,
+  // Expiry cleanup targets Supabase rows only. When the catalog file is primary,
+  // a 522 here must not discard a successful static insert (Dec 2025 failures).
+  if (STATIC_JOBS_PRIMARY && process.env.JOBS_SYNC_RUN_DB_CLEANUP !== '1') {
+    console.log('\n⏭ Skipping Supabase expiry cleanup (static catalog primary; run cleanup-old-jobs.yml manually if DB is live)');
+  } else {
+    const cleanup = spawnSync(process.execPath, [join(__dirname, 'cleanup-old-jobs.mjs')], {
+      env: process.env, stdio: 'inherit', timeout: 10 * 60 * 1000,
     });
-    if (r.status !== 0) {
-      throw new Error(`Company directory rebuild exited ${r.status}`);
+    if (cleanup.status !== 0) {
+      console.warn(`   ⚠️ Guarded job cleanup exited ${cleanup.status} (non-blocking — catalog commit proceeds)`);
     }
-  } catch (e) {
-    throw new Error(`Company directory rebuild failed: ${e.message}`);
+  }
+
+  // public.companies is not the board. Rebuilding it from an empty jobs table
+  // would mark every company inactive, and a 522 must not discard the catalog.
+  console.log('\n═══ Rebuild companies directory ═══');
+  if (STATIC_JOBS_PRIMARY && process.env.JOBS_SYNC_REBUILD_COMPANIES !== '1') {
+    console.log('⏭ Skipping Supabase company directory rebuild (static catalog primary)');
+  } else {
+    try {
+      const script = join(__dirname, 'rebuild-companies.mjs');
+      const r = spawnSync(process.execPath, [script], {
+        env: process.env,
+        stdio: 'inherit',
+        timeout: 10 * 60 * 1000,
+      });
+      if (r.status !== 0) {
+        console.warn(`   ⚠️ Company directory rebuild exited ${r.status} (non-blocking — catalog commit proceeds)`);
+      }
+    } catch (e) {
+      console.warn(`   ⚠️ Company directory rebuild failed: ${e.message}`);
+    }
   }
 
   console.log('\n═══ Import original employer descriptions (no AI) ═══');
-  const publication = spawnSync(process.execPath, [join(__dirname, 'import-original-job-descriptions.mjs')], {
-    env: process.env, stdio: 'inherit', timeout: 30 * 60 * 1000,
-  });
-  if (publication.status !== 0) throw new Error('Original job-description publication failed');
+  // New rows already store employer text in content/job-description-shards.
+  // This importer only updates public.jobs, which is not the live board.
+  let publication = { status: 0 };
+  if (STATIC_JOBS_PRIMARY && process.env.JOBS_SYNC_SOURCE_IMPORT !== '1') {
+    console.log('⏭ Skipping Supabase original-description import (catalog shards already written)');
+  } else {
+    publication = spawnSync(process.execPath, [join(__dirname, 'import-original-job-descriptions.mjs')], {
+      env: process.env, stdio: 'inherit', timeout: 30 * 60 * 1000,
+    });
+  }
+  if (publication.status !== 0) {
+    console.warn(`   ⚠️ Original job-description publication exited ${publication.status} (non-blocking — catalog commit proceeds)`);
+  }
 
   try {
     const invalidation = await fetch('https://cvin.bio/api/cache/jobs', {

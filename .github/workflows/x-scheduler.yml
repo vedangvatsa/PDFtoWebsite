@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 240
     permissions:
       contents: write
+      actions: write
 
     steps:
       - name: Checkout repo (full history)
@@ -78,14 +79,51 @@ jobs:
         run: node .github/scripts/jobs-sync.mjs
 
       - name: Commit and push refreshed jobs catalog
+        id: catalog
         run: |
           git add content/jobs-runtime.json content/job-description-shards/ content/companies-runtime.json public/data/jobs-*.json
           if ! git diff --staged --quiet; then
+            # [skip ci] keeps this push from starting Deploy to Cloudflare Workers.
+            # Free-plan deploys are dispatched once per UTC day in the next step.
             git commit -m "chore(jobs): update static jobs catalog and shards [skip ci]"
+            pushed=0
             for i in 1 2 3 4 5; do
-              git pull --rebase origin main && git push && break || sleep $((i * 3))
+              if git pull --rebase origin main && git push; then
+                pushed=1
+                break
+              fi
+              sleep $((i * 3))
             done
+            if [ "$pushed" != 1 ]; then
+              echo "Catalog push failed"
+              exit 1
+            fi
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
           fi
+
+      # GITHUB_TOKEN pushes do not trigger on:push. Dispatch deploy ourselves,
+      # at most once per UTC day, and never from inside the push retry loop.
+      - name: Deploy catalog at most once per UTC day
+        if: steps.catalog.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TODAY=$(date -u +%Y-%m-%d)
+          if ! runs=$(gh run list --workflow deploy-cloudflare.yml --created "$TODAY" --limit 5 --json databaseId,status,url,createdAt); then
+            echo "Could not list deploy-cloudflare runs for $TODAY UTC; skipping dispatch so a second production deploy is not started."
+            exit 0
+          fi
+          count=$(printf '%s' "$runs" | jq 'length')
+          if [ "$count" != "0" ]; then
+            echo "Deploy to Cloudflare Workers already created on $TODAY UTC ($count run(s)); skipping."
+            printf '%s\n' "$runs" | jq -r '.[] | "\(.createdAt) \(.status) \(.url)"'
+            exit 0
+          fi
+          gh workflow run deploy-cloudflare.yml --ref main
+          echo "Dispatched Deploy to Cloudflare Workers for $TODAY UTC."
 
       - name: Preserve AI100 source and intake coverage
         if: always()

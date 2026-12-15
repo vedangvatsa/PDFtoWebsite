@@ -245,6 +245,32 @@ describe('publication requires verified source content; DB cannot auto-tag it', 
     assert.match(file, /30 \* 24 \* 60 \* 60 \* 1000/);
   });
 
+  it('jobs-sync does not fail the run when Supabase expiry cleanup is unavailable', () => {
+    const file = src('.github/scripts/jobs-sync.mjs');
+    assert.match(file, /STATIC_JOBS_PRIMARY/);
+    assert.match(file, /JOBS_SYNC_SUPABASE_INVENTORY/);
+    assert.match(file, /Static catalog primary — dedup keys from local file only/);
+    assert.match(file, /Skipping Supabase expiry cleanup/);
+    assert.match(file, /Skipping Supabase company directory rebuild/);
+    assert.match(file, /publication\.status !== 0/);
+    assert.match(file, /non-blocking — catalog commit proceeds/);
+    assert.doesNotMatch(file, /throw new Error\('Guarded job cleanup failed'\)/);
+    assert.doesNotMatch(file, /throw new Error\('Original job-description publication failed'\)/);
+    assert.doesNotMatch(file, /throw new Error\(`Company directory rebuild failed/);
+    assert.match(file, /const skipSupabaseSync = STATIC_JOBS_PRIMARY/);
+  });
+
+  it('catalog push keeps skip ci and dispatches at most one deploy per UTC day', () => {
+    const workflow = src('.github/workflows/x-scheduler.yml');
+    assert.match(workflow, /chore\(jobs\): update static jobs catalog and shards \[skip ci\]/);
+    assert.match(workflow, /gh workflow run deploy-cloudflare\.yml --ref main/);
+    assert.match(workflow, /date -u \+%Y-%m-%d/);
+    assert.match(workflow, /already created on/);
+    const retry = workflow.slice(workflow.indexOf('for i in 1 2 3 4 5'), workflow.indexOf('Catalog push failed'));
+    assert.doesNotMatch(retry, /workflow run/);
+    assert.doesNotMatch(workflow, /bulk-send|telegram-ai-jobs|ses-campaign/);
+  });
+
   it('job route resolves short stored identifiers as well as company-prefixed ids', () => {
     const file = src('src/lib/job-snapshots.ts');
     assert.match(file, /exactJobRoute/);
