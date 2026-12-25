@@ -78,6 +78,58 @@ export type PublicProfileLookup =
 const PROFILE_SELECT =
   'id, username, full_name, about, skills, experience, education, custom_sections, links, profile_picture_url, views, theme_id';
 
+function decodeFirestoreValue(v: any): any {
+  if (!v || typeof v !== 'object') return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('nullValue' in v) return null;
+  if ('arrayValue' in v) return (v.arrayValue?.values || []).map(decodeFirestoreValue);
+  if ('mapValue' in v) {
+    const out: Record<string, any> = {};
+    for (const [k, val] of Object.entries(v.mapValue?.fields || {})) {
+      out[k] = decodeFirestoreValue(val);
+    }
+    return out;
+  }
+  return null;
+}
+
+async function fetchProfileFromFirestore(slug: string): Promise<any | null> {
+  const projectId = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || 'web3-jobs-aggregator';
+  const res = await fetch(
+    `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:runQuery`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'profiles' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'username' },
+              op: 'EQUAL',
+              value: { stringValue: slug },
+            },
+          },
+          limit: 1,
+        },
+      }),
+      signal: AbortSignal.timeout(5000),
+    }
+  );
+  if (!res.ok) return null;
+  const rows = await res.json();
+  const doc = Array.isArray(rows) ? rows.find((r: any) => r.document)?.document : null;
+  if (!doc?.fields) return null;
+  const out: Record<string, any> = {};
+  for (const [k, val] of Object.entries(doc.fields)) {
+    out[k] = decodeFirestoreValue(val);
+  }
+  return out;
+}
+
 async function fetchProfileRow(slug: string) {
   const query = () =>
     supabase.from('profiles').select(PROFILE_SELECT).eq('username', slug).maybeSingle();
@@ -85,8 +137,8 @@ async function fetchProfileRow(slug: string) {
   try {
     result = await withRetryOnTimeout(query, DB_BUDGET.profile, `profile-slug:${slug}`);
   } catch (err) {
-    // Timeout / network / PostgREST outage ≠ missing row. A null here used to
-    // 404 live profiles (chris-mowforth and others, Aug 2026).
+    const fsProfile = await fetchProfileFromFirestore(slug).catch(() => null);
+    if (fsProfile) return { data: fsProfile, error: null };
     console.warn(
       `[db-fail] profile-slug:${slug}:`,
       err instanceof Error ? err.message : err
@@ -94,6 +146,8 @@ async function fetchProfileRow(slug: string) {
     throw new ProfileUnavailableError(slug);
   }
   if (result?.error && result.error.code !== 'PGRST116') {
+    const fsProfile = await fetchProfileFromFirestore(slug).catch(() => null);
+    if (fsProfile) return { data: fsProfile, error: null };
     console.warn(`[db-fail] profile-slug:${slug}:`, result.error.message || result.error);
     throw new ProfileUnavailableError(slug);
   }
