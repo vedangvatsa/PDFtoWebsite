@@ -51,6 +51,15 @@ export async function signInWithFirebaseGoogle(): Promise<FirebaseAuthUser> {
   return cred.user as FirebaseAuthUser;
 }
 
+export async function signInWithFirebaseCustomToken(
+  customToken: string
+): Promise<FirebaseAuthUser> {
+  const ctx = await loadFirebaseClient();
+  if (!ctx) throw new Error('Browser environment required');
+  const cred = await ctx.authMod.signInWithCustomToken(ctx.auth, customToken);
+  return cred.user as FirebaseAuthUser;
+}
+
 export async function onFirebaseAuthChange(
   cb: (user: FirebaseAuthUser | null) => void
 ): Promise<() => void> {

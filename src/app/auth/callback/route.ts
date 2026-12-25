@@ -93,6 +93,19 @@ export async function GET(request: Request) {
 
   const next = safeNextPath(searchParams.get('next'))
 
+  // 1b. Firebase Resend magic-link handoff. Forward to /signup so the browser
+  // verifies via POST (email scanners prefetching GET links won't burn the token).
+  const fbOtp = searchParams.get('fb_otp')
+  const fbEmail = searchParams.get('email')
+  if (fbOtp && fbEmail) {
+    const dest = new URL(`${origin}/signup`)
+    dest.searchParams.set('fb_otp', fbOtp)
+    dest.searchParams.set('email', fbEmail)
+    dest.searchParams.set('auth_method', authMethodHint || 'email_link')
+    dest.searchParams.set('next', next)
+    return NextResponse.redirect(dest)
+  }
+
   // 2. Prefer token_hash verification — works in any browser/device (no PKCE cookie).
   if (tokenHash) {
     const typesToTry: EmailOtpType[] = []

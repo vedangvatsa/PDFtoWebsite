@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,7 +10,11 @@ import { Icons } from '@/components/icons';
 import { GoogleIcon } from '@/components/google-icon';
 import { EMAIL_OTP_LENGTH, friendlyAuthError, isInAppBrowser, normalizeEmailOtp } from '@/lib/auth-utils';
 import { useUser } from '@/auth';
-import { signInWithFirebaseGoogle } from '@/lib/firebase';
+import {
+  signInWithFirebaseCustomToken,
+  signInWithFirebaseGoogle,
+  type FirebaseAuthUser,
+} from '@/lib/firebase';
 import { mintUniqueSlugEverywhere, upsertOwnProfile, fetchOwnProfile } from '@/lib/profile-store';
 import { createClient } from '@/utils/supabase/client';
 import { postAuthOtp } from '@/lib/auth-otp-client';
@@ -36,6 +40,85 @@ export default function SignUpForm() {
   const fromUpload = fromParam === 'upload';
   const fromManual = fromParam === 'manual';
   const allowSignup = fromUpload || fromManual;
+  const handledFbLinkRef = useRef(false);
+
+  const ensureFirebaseProfile = async (fbUser: FirebaseAuthUser) => {
+    const supabase = createClient();
+    const pseudoUser = {
+      id: fbUser.uid,
+      email: fbUser.email || '',
+      app_metadata: { provider: 'firebase' },
+      user_metadata: {
+        full_name: fbUser.displayName || '',
+        name: fbUser.displayName || '',
+        avatar_url: fbUser.photoURL || '',
+      },
+    } as any;
+    const existing = await fetchOwnProfile(supabase, pseudoUser);
+    if (!existing) {
+      const baseName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'profile').trim() || 'User';
+      const firstWord = baseName.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9]/g, '') || 'profile';
+      const uniqueSlug = await mintUniqueSlugEverywhere(supabase, firstWord, fbUser.uid);
+      await upsertOwnProfile(supabase, pseudoUser, {
+        id: fbUser.uid,
+        username: uniqueSlug,
+        full_name: baseName.slice(0, 200),
+        email: fbUser.email || '',
+        links: fbUser.email ? [{ type: 'email', value: fbUser.email }] : [],
+        experience: [],
+        education: [],
+        skills: [],
+        custom_sections: [],
+        profile_picture_url: fbUser.photoURL || '',
+        created_at: new Date().toISOString(),
+      });
+    }
+  };
+
+  useEffect(() => {
+    const fbOtp = searchParams.get('fb_otp');
+    const fbEmail = searchParams.get('email');
+    if (!fbOtp || !fbEmail || handledFbLinkRef.current) return;
+    handledFbLinkRef.current = true;
+    const nextRaw = searchParams.get('next') || '/editor';
+    const nextPath = nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw : '/editor';
+    const method = searchParams.get('auth_method') || 'email_link';
+    try {
+      window.history.replaceState({}, '', '/signup');
+    } catch {}
+    setIsVerifying(true);
+    (async () => {
+      const result = await postAuthOtp({ action: 'verify_link', email: fbEmail, linkToken: fbOtp });
+      if (!result.ok || !result.customToken) {
+        posthog.capture(AUTH_EVENTS.MAGIC_LINK_FAILED, {
+          error: result.ok ? 'Missing sign-in token' : result.message,
+          is_link: true,
+          from: fromParam || 'direct',
+        });
+        toast({
+          variant: 'destructive',
+          title: 'Sign-in link failed',
+          description: friendlyAuthError(result.ok ? '' : result.message) || 'This sign-in link is invalid or has expired.',
+        });
+        setIsVerifying(false);
+        return;
+      }
+      try {
+        const fbUser = await signInWithFirebaseCustomToken(result.customToken);
+        await ensureFirebaseProfile(fbUser);
+        posthog.capture(AUTH_EVENTS.OTP_VERIFIED, { from: fromParam || 'direct', link: true });
+        const sep = nextPath.includes('?') ? '&' : '?';
+        router.push(`${nextPath}${sep}auth_method=${encodeURIComponent(method)}`);
+      } catch (err) {
+        toast({
+          variant: 'destructive',
+          title: 'Sign-in failed',
+          description: err instanceof Error ? err.message : 'Could not complete email sign-in.',
+        });
+        setIsVerifying(false);
+      }
+    })();
+  }, [searchParams, router, toast, fromParam]);
 
   useEffect(() => {
     if (errorParam === 'auth') {
@@ -131,6 +214,20 @@ export default function SignUpForm() {
     setIsVerifying(true);
     const result = await postAuthOtp({ action: 'verify', email, token });
     if (result.ok) {
+      if (result.customToken) {
+        try {
+          const fbUser = await signInWithFirebaseCustomToken(result.customToken);
+          await ensureFirebaseProfile(fbUser);
+        } catch (err) {
+          toast({
+            variant: 'destructive',
+            title: 'Sign-in failed',
+            description: err instanceof Error ? err.message : 'Could not finish sign-in.',
+          });
+          setIsVerifying(false);
+          return;
+        }
+      }
       // auth_completed is fired once by AuthMethodTracker via ?auth_method=otp
       posthog.capture(AUTH_EVENTS.OTP_VERIFIED, { from: fromParam || 'direct' });
       router.push('/editor?auth_method=otp');
@@ -191,36 +288,7 @@ export default function SignUpForm() {
     posthog.capture(AUTH_EVENTS.GOOGLE_CLICKED, { from: fromParam || 'direct' });
     try {
       const fbUser = await signInWithFirebaseGoogle();
-      const supabase = createClient();
-      const pseudoUser = {
-        id: fbUser.uid,
-        email: fbUser.email || '',
-        app_metadata: { provider: 'firebase' },
-        user_metadata: {
-          full_name: fbUser.displayName || '',
-          name: fbUser.displayName || '',
-          avatar_url: fbUser.photoURL || '',
-        },
-      } as any;
-      const existing = await fetchOwnProfile(supabase, pseudoUser);
-      if (!existing) {
-        const baseName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'profile').trim() || 'User';
-        const firstWord = baseName.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9]/g, '') || 'profile';
-        const uniqueSlug = await mintUniqueSlugEverywhere(supabase, firstWord, fbUser.uid);
-        await upsertOwnProfile(supabase, pseudoUser, {
-          id: fbUser.uid,
-          username: uniqueSlug,
-          full_name: baseName.slice(0, 200),
-          email: fbUser.email || '',
-          links: fbUser.email ? [{ type: 'email', value: fbUser.email }] : [],
-          experience: [],
-          education: [],
-          skills: [],
-          custom_sections: [],
-          profile_picture_url: fbUser.photoURL || '',
-          created_at: new Date().toISOString(),
-        });
-      }
+      await ensureFirebaseProfile(fbUser);
       posthog.capture(AUTH_EVENTS.COMPLETED, { auth_method: 'google' });
       router.push('/editor');
     } catch (err) {

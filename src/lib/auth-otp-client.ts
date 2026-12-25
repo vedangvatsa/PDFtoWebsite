@@ -7,9 +7,12 @@ import { shouldRetryAuthOtp } from '@/lib/auth-otp';
 
 export type AuthOtpRequest =
   | { action: 'send'; email: string; create?: boolean }
-  | { action: 'verify'; email: string; token: string };
+  | { action: 'verify'; email: string; token: string }
+  | { action: 'verify_link'; email: string; linkToken: string };
 
-export type AuthOtpCallResult = { ok: true } | { ok: false; message: string };
+export type AuthOtpCallResult =
+  | { ok: true; customToken?: string; provider?: 'firebase' | 'supabase' }
+  | { ok: false; message: string };
 
 const RETRY_DELAY_MS = 400;
 
@@ -43,7 +46,15 @@ export async function postAuthOtp(
   };
 
   const finish = (status: number, ok: boolean, data: unknown): AuthOtpCallResult | 'retry' => {
-    if (ok) return { ok: true };
+    if (ok) {
+      const record = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+      const customToken = typeof record?.customToken === 'string' ? record.customToken : undefined;
+      const provider =
+        record?.provider === 'firebase' || record?.provider === 'supabase'
+          ? record.provider
+          : undefined;
+      return { ok: true, ...(customToken ? { customToken } : {}), ...(provider ? { provider } : {}) };
+    }
     if (shouldRetryAuthOtp(status)) return 'retry';
     return { ok: false, message: messageFromBody(data) };
   };

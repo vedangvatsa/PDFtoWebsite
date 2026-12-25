@@ -20,6 +20,21 @@ export default {
         body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
       }));
     }
+    // Reverse-proxy Firebase Auth handler/helper routes so authDomain can switch
+    // to cvin.bio once https://cvin.bio/__/auth/handler is authorized in GCP OAuth.
+    if (path === '/__/auth' || path.startsWith('/__/auth/') || path.startsWith('/__/firebase/')) {
+      const target = new URL(`https://web3-jobs-aggregator.firebaseapp.com${path}${url.search}`);
+      const headers = new Headers(request.headers);
+      headers.delete('host');
+      headers.set('x-forwarded-host', url.host);
+      headers.set('x-forwarded-proto', url.protocol.replace(':', ''));
+      return fetch(new Request(target, {
+        method: request.method,
+        headers,
+        redirect: 'manual',
+        body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
+      }));
+    }
     const page = Object.hasOwn(staticPages, path) ? staticPages[path] : null;
     if (page && canServeStaticHtml(request)) {
       const asset = await env.ASSETS.fetch(new Request(`https://assets.local${page.asset}`, { method: request.method }));

@@ -16,7 +16,11 @@ import { useToast } from '@/hooks/use-toast';
 import { Icons } from '@/components/icons';
 import { GoogleIcon } from '@/components/google-icon';
 import { EMAIL_OTP_LENGTH, friendlyAuthError, normalizeEmailOtp } from '@/lib/auth-utils';
-import { signInWithFirebaseGoogle } from '@/lib/firebase';
+import {
+  signInWithFirebaseCustomToken,
+  signInWithFirebaseGoogle,
+  type FirebaseAuthUser,
+} from '@/lib/firebase';
 import { mintUniqueSlugEverywhere, upsertOwnProfile, fetchOwnProfile } from '@/lib/profile-store';
 import { createClient } from '@/utils/supabase/client';
 import { postAuthOtp } from '@/lib/auth-otp-client';
@@ -55,6 +59,39 @@ export function LoginDialog({
     setIsLoading(false);
   };
 
+  const ensureFirebaseProfile = async (fbUser: FirebaseAuthUser) => {
+    const supabase = createClient();
+    const pseudoUser = {
+      id: fbUser.uid,
+      email: fbUser.email || '',
+      app_metadata: { provider: 'firebase' },
+      user_metadata: {
+        full_name: fbUser.displayName || '',
+        name: fbUser.displayName || '',
+        avatar_url: fbUser.photoURL || '',
+      },
+    } as any;
+    const existing = await fetchOwnProfile(supabase, pseudoUser);
+    if (!existing) {
+      const baseName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'profile').trim() || 'User';
+      const firstWord = baseName.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9]/g, '') || 'profile';
+      const uniqueSlug = await mintUniqueSlugEverywhere(supabase, firstWord, fbUser.uid);
+      await upsertOwnProfile(supabase, pseudoUser, {
+        id: fbUser.uid,
+        username: uniqueSlug,
+        full_name: baseName.slice(0, 200),
+        email: fbUser.email || '',
+        links: fbUser.email ? [{ type: 'email', value: fbUser.email }] : [],
+        experience: [],
+        education: [],
+        skills: [],
+        custom_sections: [],
+        profile_picture_url: fbUser.photoURL || '',
+        created_at: new Date().toISOString(),
+      });
+    }
+  };
+
   const handleVerifyCode = async (e: React.FormEvent) => {
     e.preventDefault();
     const token = normalizeEmailOtp(code);
@@ -69,6 +106,20 @@ export function LoginDialog({
     setIsVerifying(true);
     const result = await postAuthOtp({ action: 'verify', email, token });
     if (result.ok) {
+      if (result.customToken) {
+        try {
+          const fbUser = await signInWithFirebaseCustomToken(result.customToken);
+          await ensureFirebaseProfile(fbUser);
+        } catch (err) {
+          toast({
+            variant: 'destructive',
+            title: 'Sign-in failed',
+            description: err instanceof Error ? err.message : 'Could not finish sign-in.',
+          });
+          setIsVerifying(false);
+          return;
+        }
+      }
       // auth_completed is fired once by AuthMethodTracker via ?auth_method=otp
       posthog.capture(AUTH_EVENTS.OTP_VERIFIED, { from: 'login_dialog' });
       setOpen(false);
@@ -93,36 +144,7 @@ export function LoginDialog({
     posthog.capture(AUTH_EVENTS.GOOGLE_CLICKED, { from: 'login_dialog' });
     try {
       const fbUser = await signInWithFirebaseGoogle();
-      const supabase = createClient();
-      const pseudoUser = {
-        id: fbUser.uid,
-        email: fbUser.email || '',
-        app_metadata: { provider: 'firebase' },
-        user_metadata: {
-          full_name: fbUser.displayName || '',
-          name: fbUser.displayName || '',
-          avatar_url: fbUser.photoURL || '',
-        },
-      } as any;
-      const existing = await fetchOwnProfile(supabase, pseudoUser);
-      if (!existing) {
-        const baseName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'profile').trim() || 'User';
-        const firstWord = baseName.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9]/g, '') || 'profile';
-        const uniqueSlug = await mintUniqueSlugEverywhere(supabase, firstWord, fbUser.uid);
-        await upsertOwnProfile(supabase, pseudoUser, {
-          id: fbUser.uid,
-          username: uniqueSlug,
-          full_name: baseName.slice(0, 200),
-          email: fbUser.email || '',
-          links: fbUser.email ? [{ type: 'email', value: fbUser.email }] : [],
-          experience: [],
-          education: [],
-          skills: [],
-          custom_sections: [],
-          profile_picture_url: fbUser.photoURL || '',
-          created_at: new Date().toISOString(),
-        });
-      }
+      await ensureFirebaseProfile(fbUser);
       posthog.capture(AUTH_EVENTS.COMPLETED, { auth_method: 'google' });
       setOpen(false);
       router.push('/editor');
