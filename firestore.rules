@@ -1,0 +1,67 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: profiles
+    // Document ID: {userId} (matches Firebase Auth UID)
+    // Fields:
+    //   - username: string (required, 1..100 chars) - public URL slug
+    //   - full_name: string (required, 1..200 chars) - display name
+    //   - (additional CV profile fields allowed)
+    //
+    // Collection: parse_logs
+    // Document ID: {logId}
+    // Access: Server/Admin SDK only (all client reads/writes denied)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidProfile(data) {
+      return data.username is string
+        && data.username.size() > 0
+        && data.username.size() <= 100
+        && data.full_name is string
+        && data.full_name.size() > 0
+        && data.full_name.size() <= 200;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /profiles/{userId} {
+      // Public read so public CV pages (/{username}) can be rendered
+      allow get, list: if true;
+
+      // Authenticated owner write with type & bounds validation on create/update
+      allow create: if isOwner(userId) && isValidProfile(request.resource.data);
+      allow update: if isOwner(userId) && isValidProfile(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    match /parse_logs/{logId} {
+      // Server/Admin SDK only
+      allow read, write: if false;
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
