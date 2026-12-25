@@ -13,6 +13,7 @@ import {
 import {
   isShortJobSlug,
   jobPublicPath,
+  isJobExpired,
 } from '@/lib/job-description';
 import { canonicalCompanyHub } from '@/lib/company-directory';
 import { gonePrettyJobPath } from '@/lib/seo-fallbacks';
@@ -56,6 +57,9 @@ export default async function CompanyJobPage({ params }: PageProps) {
     if (apply) redirect(apply);
     // Expired / deleted / reminted: soft-land on company hub (or /jobs).
     permanentRedirect(await gonePrettyJobPath(canonicalCompanyHub(slug) || slug));
+  }
+  if (isJobExpired(job.published_at, job.created_at)) {
+    redirect('/');
   }
 
   const canonical = jobPublicPath(job);
