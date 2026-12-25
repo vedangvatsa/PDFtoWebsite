@@ -10,6 +10,9 @@ import { Icons } from '@/components/icons';
 import { GoogleIcon } from '@/components/google-icon';
 import { EMAIL_OTP_LENGTH, friendlyAuthError, isInAppBrowser, normalizeEmailOtp } from '@/lib/auth-utils';
 import { useUser } from '@/auth';
+import { signInWithPopup } from 'firebase/auth';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { firebaseAuth, googleProvider, firestoreDb } from '@/lib/firebase';
 import { createClient } from '@/utils/supabase/client';
 import { postAuthOtp } from '@/lib/auth-otp-client';
 import { Mail, AlertTriangle, ExternalLink } from 'lucide-react';
@@ -188,33 +191,25 @@ export default function SignUpForm() {
     setIsGoogleLoading(true);
     posthog.capture(AUTH_EVENTS.GOOGLE_CLICKED, { from: fromParam || 'direct' });
     try {
-      const supabase = createClient();
-      const origin = window.location.origin;
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: `${origin}/auth/callback?next=${encodeURIComponent('/editor')}&auth_method=google`,
-          skipBrowserRedirect: true,
-        },
-      });
-      if (error) {
-        posthog.capture(AUTH_EVENTS.GOOGLE_FAILED, { error: error.message });
-        toast({ variant: 'destructive', title: 'Error', description: friendlyAuthError(error.message) });
-        setIsGoogleLoading(false);
-        return;
-      }
-      if (!data?.url) {
-        posthog.capture(AUTH_EVENTS.GOOGLE_FAILED, { error: 'no_oauth_url' });
-        toast({
-          variant: 'destructive',
-          title: 'Sign-in unavailable',
-          description:
-            'Could not start Google sign-in. Auth service may be down — try again in a few minutes or use email.',
+      const cred = await signInWithPopup(firebaseAuth, googleProvider);
+      const fbUser = cred.user;
+      const profileRef = doc(firestoreDb, 'profiles', fbUser.uid);
+      const snap = await getDoc(profileRef);
+      if (!snap.exists()) {
+        const baseName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'profile').trim();
+        const firstWord = baseName.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9]/g, '') || 'profile';
+        await setDoc(profileRef, {
+          id: fbUser.uid,
+          username: firstWord,
+          full_name: baseName,
+          email: fbUser.email || '',
+          profile_picture_url: fbUser.photoURL || '',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
         });
-        setIsGoogleLoading(false);
-        return;
       }
-      window.location.assign(data.url);
+      posthog.capture(AUTH_EVENTS.AUTH_COMPLETED, { auth_method: 'google', provider: 'firebase' });
+      router.push('/editor');
     } catch (err) {
       console.error('Client-side Google Auth error:', err);
       posthog.capture(AUTH_EVENTS.GOOGLE_FAILED, {
