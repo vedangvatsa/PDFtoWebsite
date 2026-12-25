@@ -131,14 +131,15 @@ async function fetchProfileFromFirestore(slug: string): Promise<any | null> {
 }
 
 async function fetchProfileRow(slug: string) {
+  const fsProfile = await fetchProfileFromFirestore(slug).catch(() => null);
+  if (fsProfile) return { data: fsProfile, error: null };
+
   const query = () =>
     supabase.from('profiles').select(PROFILE_SELECT).eq('username', slug).maybeSingle();
   let result: { data: any; error: any };
   try {
     result = await withRetryOnTimeout(query, DB_BUDGET.profile, `profile-slug:${slug}`);
   } catch (err) {
-    const fsProfile = await fetchProfileFromFirestore(slug).catch(() => null);
-    if (fsProfile) return { data: fsProfile, error: null };
     console.warn(
       `[db-fail] profile-slug:${slug}:`,
       err instanceof Error ? err.message : err
@@ -146,8 +147,6 @@ async function fetchProfileRow(slug: string) {
     throw new ProfileUnavailableError(slug);
   }
   if (result?.error && result.error.code !== 'PGRST116') {
-    const fsProfile = await fetchProfileFromFirestore(slug).catch(() => null);
-    if (fsProfile) return { data: fsProfile, error: null };
     console.warn(`[db-fail] profile-slug:${slug}:`, result.error.message || result.error);
     throw new ProfileUnavailableError(slug);
   }

@@ -13,8 +13,8 @@ import {
 import {
   isShortJobSlug,
   jobPublicPath,
-  isJobExpired,
 } from '@/lib/job-description';
+import { isJobExpired } from '@/lib/job-age';
 import { canonicalCompanyHub } from '@/lib/company-directory';
 import { gonePrettyJobPath } from '@/lib/seo-fallbacks';
 import { canRenderJobPage, liveUncuratedApplyUrl } from '@/lib/job-apply-source';

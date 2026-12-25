@@ -8,6 +8,7 @@ import { Icons } from "./icons";
 import { Button } from "./ui/button";
 import { useUser } from "@/auth";
 import { createClient } from '@/utils/supabase/client';
+import { signOutEverywhere } from '@/lib/profile-store';
 import { useRouter } from "next/navigation";
 import posthog from 'posthog-js';
 import { GLOBAL_EVENTS } from '@/lib/posthog-events';
@@ -21,7 +22,7 @@ export default function Header({ children }: { children?: React.ReactNode }) {
     const handleSignOut = async () => {
         const supabase = createClient();
         try {
-            await supabase.auth.signOut();
+            await signOutEverywhere(supabase);
             posthog.capture(GLOBAL_EVENTS.USER_LOGOUT);
             posthog.reset();
             router.push('/blog');

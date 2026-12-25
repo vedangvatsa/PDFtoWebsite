@@ -1,6 +1,7 @@
 import { nameToProfileSlug, isDisposableProfileSlug } from '@/lib/parse-guard';
 import { toCompanyKey } from '@/lib/company-directory';
 import { createClient } from '@/utils/supabase/client';
+import { mintUniqueSlugEverywhere } from '@/lib/profile-store';
 
 export function dataURLtoFile(dataurl: string, filename: string): File | null {
   const arr = dataurl.split(',');
@@ -39,15 +40,7 @@ export async function mintUniqueSlug(
   baseSlug: string,
   userId: string
 ): Promise<string> {
-  let newSlug = baseSlug || 'user';
-  let attempt = 0;
-  while (attempt < 100) {
-    const { data: existing } = await supabase.from('profiles').select('id').eq('username', newSlug).maybeSingle();
-    if (!existing || existing.id === userId) return newSlug;
-    attempt++;
-    newSlug = `${baseSlug}${attempt}`;
-  }
-  return `${baseSlug}-${Date.now().toString(36).slice(-4)}`;
+  return mintUniqueSlugEverywhere(supabase, baseSlug, userId);
 }
 
 // Convert ALL CAPS names to Title Case (leaves mixed-case names untouched)

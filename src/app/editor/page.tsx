@@ -19,6 +19,15 @@ import { useToast } from "@/hooks/use-toast";
 import Header from '@/components/header';
 import { useUser } from '@/auth';
 import { createClient } from '@/utils/supabase/client';
+import {
+  isFirebaseUser,
+  fetchOwnProfile,
+  upsertOwnProfile,
+  updateOwnProfile,
+  isSlugTakenEverywhere,
+  deleteFirebaseOwnAccount,
+  signOutEverywhere,
+} from '@/lib/profile-store';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { LoginDialog } from '@/components/login-dialog';
@@ -228,7 +237,7 @@ export default function EditorPage() {
         setPageIsLoading(true);
         let profileData: UserProfile;
         try {
-            const { data: p } = await supabase.from('profiles').select('*').eq('id', user.id).single();
+            const p = await fetchOwnProfile(supabase, user);
             if (p) {
                 const links = p.links || [];
                 const getLink = (t: string) => links.find((l: any) => l.type === t)?.value || '';
@@ -248,15 +257,15 @@ export default function EditorPage() {
                 if (finalSlug === user.id || isBadSlug(finalSlug)) {
                     const baseSlug = generateBaseSlug(displayName || authName || 'profile');
                     finalSlug = await mintUniqueSlug(supabase, baseSlug, user.id);
-                    await supabase.from('profiles').update({
+                    await updateOwnProfile(supabase, user, {
                       username: finalSlug,
                       ...(displayName && displayName !== p.full_name ? { full_name: displayName } : {}),
                       ...(!p.profile_picture_url && user.user_metadata?.avatar_url
                         ? { profile_picture_url: user.user_metadata.avatar_url }
                         : {}),
-                    }).eq('id', user.id);
+                    });
                 } else if (displayName && displayName !== p.full_name && /screenshot|your name/i.test(p.full_name || '')) {
-                    await supabase.from('profiles').update({ full_name: displayName }).eq('id', user.id);
+                    await updateOwnProfile(supabase, user, { full_name: displayName });
                 }
 
                 profileData = {
@@ -289,7 +298,7 @@ export default function EditorPage() {
                 const newSlug = await mintUniqueSlug(supabase, baseSlug, user.id);
                 const initialLinks = user.email ? [{ type: 'email', value: user.email }] : [];
                 const newProfile = { id: user.id, username: newSlug, full_name: user.user_metadata?.full_name || 'Your Name', profile_picture_url: user.user_metadata?.avatar_url || '', experience: [], education: [], custom_sections: [], skills: [], links: initialLinks };
-                const { error: insertError } = await supabase.from('profiles').upsert(newProfile);
+                const { error: insertError } = await upsertOwnProfile(supabase, user, newProfile);
                 if (insertError) console.error('Profile creation error:', insertError);
                 profileData = { userId: user.id, fullName: newProfile.full_name, email: user.email || '', summary: '', slug: newSlug, avatarUrl: newProfile.profile_picture_url, avatarHint: '', themeId: 'modern-creative', viewCount: 0, skills: [] };
                 setProfile(profileData);
@@ -324,7 +333,7 @@ export default function EditorPage() {
                 if ('skills' in data) map.skills = data.skills;
                 if ('links' in data) map.links = data.links;
                 if (Object.keys(map).length > 0) {
-                    const { error } = await supabase.from('profiles').update(map).eq('id', user.id);
+                    const { error } = await updateOwnProfile(supabase, user, map);
                     if (error) {
                         console.error('Autosave DB error:', error);
                         toast({ variant: 'destructive', title: 'Save Failed', description: error.message });
@@ -392,7 +401,7 @@ export default function EditorPage() {
         if (!user) return;
         setIsSaving(true);
         try {
-            const { error } = await supabase.from('profiles').update({ [column]: array }).eq('id', user.id);
+            const { error } = await updateOwnProfile(supabase, user, { [column]: array });
             if (error) {
                 console.error('SyncArray DB error:', error);
                 toast({ variant: 'destructive', title: 'Save Failed', description: error.message });
@@ -480,7 +489,7 @@ export default function EditorPage() {
             }
 
             // Configure links for the DB
-            const existingLinks = user ? ((await supabase.from('profiles').select('links').eq('id', user.id).single()).data?.links || []) : [];
+            const existingLinks = user ? ((await fetchOwnProfile(supabase, user))?.links || []) : [];
             const newLinksMap = new Map(existingLinks.map((l: any) => [l.type, l.value]));
             
             if (extractedData.personalInfo?.email) newLinksMap.set('email', repairSpacedEmail(extractedData.personalInfo.email) || extractedData.personalInfo.email);
@@ -502,7 +511,7 @@ export default function EditorPage() {
 
             // --- DATABASE SYNC (If Auth) ---
             if (user) {
-                const { data: currentProfile } = await supabase.from('profiles').select('*').eq('id', user.id).single();
+                const currentProfile = await fetchOwnProfile(supabase, user);
                 const authName = user.user_metadata?.full_name || user.user_metadata?.name || '';
                 const enriched = enrichNameFromContact(extractedData.personalInfo?.fullName || '', {
                     email: extractedData.personalInfo?.email || user.email || '',
@@ -561,7 +570,7 @@ export default function EditorPage() {
                     links: combinedLinks
                 };
                 
-                const { error: upsertError } = await supabase.from('profiles').upsert(updatedProfile);
+                const { error: upsertError } = await upsertOwnProfile(supabase, user, updatedProfile);
                 if (upsertError) throw upsertError;
                 
                 const copy = reviewToastCopy(extractedData);
@@ -609,7 +618,7 @@ export default function EditorPage() {
                 
                 if (parsedData) {
                     // Check if this is a returning user with existing data — if so, DON'T overwrite with stale localStorage
-                    const { data: existingProfile } = await supabase.from('profiles').select('experience, education').eq('id', user.id).single();
+                    const existingProfile = await fetchOwnProfile(supabase, user);
                     const hasExistingData = existingProfile && (
                         (Array.isArray(existingProfile.experience) && existingProfile.experience.length > 0) ||
                         (Array.isArray(existingProfile.education) && existingProfile.education.length > 0)
@@ -631,7 +640,7 @@ export default function EditorPage() {
                     try {
                         const extractedData = JSON.parse(parsedData);
                         const skillsArr = (extractedData.skills || []).map(cleanSkill);
-                        const { data: currentProfile } = await supabase.from('profiles').select('*').eq('id', user.id).single();
+                        const currentProfile = await fetchOwnProfile(supabase, user);
                         
                         const workItemsWithIds = (extractedData.workExperience || []).map((w: any, i: number) => ({ ...w, id: w.id || `work-${Date.now()}-${i}`, userProfileId: user?.id || '' }));
                         const eduItemsWithIds = (extractedData.education || []).map((e: any, i: number) => ({ ...e, id: e.id || `edu-${Date.now()}-${i}`, userProfileId: user?.id || '' }));
@@ -710,7 +719,8 @@ export default function EditorPage() {
                             custom_sections: mergeParsedProfileArrays(thinParse, customSectionsWithIds, prevCustom),
                             links: combinedLinks
                         };
-                        await supabase.from('profiles').upsert(updatedProfile);
+                        const { error: upsertErr } = await upsertOwnProfile(supabase, user, updatedProfile);
+                        if (upsertErr) throw upsertErr;
                         toast({ title: 'Success!', description: 'Your profile has been updated from your CV.' });
                         sessionStorage.removeItem('parsedResume');
                         localStorage.removeItem('parsedResume');
@@ -770,8 +780,8 @@ export default function EditorPage() {
 
         const timer = setTimeout(async () => {
             // Check if slug is taken by another user
-            const { data } = await supabase.from('profiles').select('id').eq('username', cleanSlug).maybeSingle();
-            if (data && data.id !== user.id) {
+            const taken = await isSlugTakenEverywhere(supabase, cleanSlug, user.id);
+            if (taken) {
                 setSlugError('This URL is already taken.');
                 setSlugSuccess(false);
                 setIsCheckingSlug(false);
@@ -781,15 +791,19 @@ export default function EditorPage() {
             // Company hubs win `/{slug}`. Equality only — ILIKE "sam%" blocked Samsung, Max, etc.
             const hubKey = companyHubKeyForProfileSlug(cleanSlug);
             if (hubKey) {
-                const [{ data: dir }, { data: hubJobs }] = await Promise.all([
-                    supabase.from('companies').select('slug').eq('slug', hubKey).maybeSingle(),
-                    supabase.from('jobs').select('id').eq('company_key', hubKey).limit(1),
-                ]);
-                if (dir?.slug || (hubJobs && hubJobs.length > 0)) {
-                    setSlugError('This URL is used by a company page. Please choose a different one.');
-                    setSlugSuccess(false);
-                    setIsCheckingSlug(false);
-                    return;
+                try {
+                    const [{ data: dir }, { data: hubJobs }] = await Promise.all([
+                        supabase.from('companies').select('slug').eq('slug', hubKey).maybeSingle(),
+                        supabase.from('jobs').select('id').eq('company_key', hubKey).limit(1),
+                    ]);
+                    if (dir?.slug || (hubJobs && hubJobs.length > 0)) {
+                        setSlugError('This URL is used by a company page. Please choose a different one.');
+                        setSlugSuccess(false);
+                        setIsCheckingSlug(false);
+                        return;
+                    }
+                } catch {
+                    // Don't block slug change if Supabase is unreachable
                 }
             }
 
@@ -909,7 +923,7 @@ export default function EditorPage() {
             // Only fetch additional links (non-core) from DB — these don't change during editing
             (async () => {
                 try {
-                    const { data: existing } = await supabase.from('profiles').select('links').eq('id', user.id).single();
+                    const existing = await fetchOwnProfile(supabase, user);
                     const existingLinks: Array<{type: string; value: string}> = existing?.links || [];
                     const coreTypes = new Set(['email', 'phone', 'location', 'website', 'github', 'linkedin']);
                     const additionalLinks = existingLinks.filter(l => !coreTypes.has(l.type));
@@ -1661,12 +1675,16 @@ export default function EditorPage() {
                             onClick={async () => {
                                 if (!confirm('Are you sure? This will permanently delete your account and all data. This cannot be undone.')) return;
                                 try {
-                                    const res = await fetch('/api/account', { method: 'DELETE' });
-                                    if (!res.ok) {
-                                        const data = await res.json();
-                                        throw new Error(data.error || 'Deletion failed');
+                                    if (isFirebaseUser(user)) {
+                                        await deleteFirebaseOwnAccount(user);
+                                    } else {
+                                        const res = await fetch('/api/account', { method: 'DELETE' });
+                                        if (!res.ok) {
+                                            const data = await res.json();
+                                            throw new Error(data.error || 'Deletion failed');
+                                        }
                                     }
-                                    await supabase.auth.signOut();
+                                    await signOutEverywhere(supabase);
                                     posthog.capture(EDITOR_EVENTS.ACCOUNT_DELETED);
                                     posthog.reset();
                                     toast({ title: 'Account deleted', description: 'All your data has been removed.' });

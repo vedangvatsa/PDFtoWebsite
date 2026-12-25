@@ -19,6 +19,7 @@ import { EMAIL_OTP_LENGTH, friendlyAuthError, normalizeEmailOtp } from '@/lib/au
 import { signInWithPopup } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { firebaseAuth, googleProvider, firestoreDb } from '@/lib/firebase';
+import { mintUniqueSlugEverywhere } from '@/lib/profile-store';
 import { createClient } from '@/utils/supabase/client';
 import { postAuthOtp } from '@/lib/auth-otp-client';
 import { Mail } from 'lucide-react';
@@ -98,20 +99,26 @@ export function LoginDialog({
       const profileRef = doc(firestoreDb, 'profiles', fbUser.uid);
       const snap = await getDoc(profileRef);
       if (!snap.exists()) {
-        const baseName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'profile').trim();
+        const baseName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'profile').trim() || 'User';
         const firstWord = baseName.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9]/g, '') || 'profile';
+        const uniqueSlug = await mintUniqueSlugEverywhere(createClient(), firstWord, fbUser.uid);
         await setDoc(profileRef, {
           id: fbUser.uid,
-          username: firstWord,
-          full_name: baseName,
+          username: uniqueSlug,
+          full_name: baseName.slice(0, 200),
           email: fbUser.email || '',
+          links: fbUser.email ? [{ type: 'email', value: fbUser.email }] : [],
+          experience: [],
+          education: [],
+          skills: [],
+          custom_sections: [],
           profile_picture_url: fbUser.photoURL || '',
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         });
       }
-      posthog.capture(AUTH_EVENTS.AUTH_COMPLETED, { auth_method: 'google', provider: 'firebase' });
-      onOpenChange(false);
+      posthog.capture(AUTH_EVENTS.COMPLETED, { auth_method: 'google' });
+      setOpen(false);
       router.push('/editor');
       window.addEventListener('pageshow', () => setIsGoogleLoading(false), { once: true });
     } catch (err) {
