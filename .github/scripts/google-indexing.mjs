@@ -340,23 +340,23 @@ async function hydrateDescriptions(rows) {
 }
 
 async function fetchCandidateJobs() {
+  const runtimeFile = path.join(__dirname, '../../content/jobs-runtime.json');
+  if (fs.existsSync(runtimeFile)) {
+    try {
+      const jobs = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
+      const filtered = jobs.filter(
+        (j) => Array.isArray(j.tags) && j.tags.includes('curated-jd')
+      );
+      if (filtered.length > 0) return filtered;
+    } catch (readErr) {
+      console.warn(`Failed to read jobs-runtime.json: ${readErr.message}`);
+    }
+  }
   const since = new Date(Date.now() - JOB_MAX_AGE_DAYS * 24 * 60 * 60 * 1000).toISOString();
   try {
     return await hydrateDescriptions(await fetchSlimPages(since));
   } catch (err) {
-    console.warn(`fetchCandidateJobs DB error (${err.message}); checking runtime jobs`);
-    const runtimeFile = path.join(__dirname, '../../content/jobs-runtime.json');
-    if (fs.existsSync(runtimeFile)) {
-      try {
-        const jobs = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
-        const filtered = jobs.filter(
-          (j) => Array.isArray(j.tags) && j.tags.includes('curated-jd')
-        );
-        if (filtered.length > 0) return filtered;
-      } catch (readErr) {
-        console.warn(`Failed to read jobs-runtime.json: ${readErr.message}`);
-      }
-    }
+    console.warn(`fetchCandidateJobs DB error (${err.message})`);
     if (isStatementTimeout(err)) {
       console.error(`fetchCandidateJobs timed out: ${err.message}`);
       return [];
@@ -366,6 +366,21 @@ async function fetchCandidateJobs() {
 }
 
 async function hasCuratedJobs() {
+  const runtimeFile = path.join(__dirname, '../../content/jobs-runtime.json');
+  if (fs.existsSync(runtimeFile)) {
+    try {
+      const jobs = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
+      if (
+        jobs.some(
+          (j) => Array.isArray(j.tags) && j.tags.includes('curated-jd')
+        )
+      ) {
+        return true;
+      }
+    } catch {
+      // fall through
+    }
+  }
   try {
     const { data, error } = await supabase
       .from('jobs')
@@ -375,19 +390,8 @@ async function hasCuratedJobs() {
     if (error) throw new Error(`Supabase error: ${error.message}`);
     return Boolean(data?.length);
   } catch (err) {
-    console.warn(`hasCuratedJobs DB error (${err.message}); checking runtime jobs`);
-    const runtimeFile = path.join(__dirname, '../../content/jobs-runtime.json');
-    if (fs.existsSync(runtimeFile)) {
-      try {
-        const jobs = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
-        return jobs.some(
-          (j) => Array.isArray(j.tags) && j.tags.includes('curated-jd')
-        );
-      } catch (readErr) {
-        console.warn(`Failed to read jobs-runtime.json: ${readErr.message}`);
-      }
-    }
-    throw err;
+    console.warn(`hasCuratedJobs DB error (${err.message})`);
+    return false;
   }
 }
 
