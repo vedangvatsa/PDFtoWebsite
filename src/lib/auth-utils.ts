@@ -50,6 +50,16 @@ export function friendlyAuthError(msg: string): string {
     return 'This account has been disabled. Contact support.';
   if (m.includes('network') || m.includes('fetch'))
     return 'Network error. Check your connection and try again.';
+  if (m.includes('auth/popup-closed-by-user') || m.includes('popup-closed'))
+    return 'Google sign-in window was closed before finishing. Please try again.';
+  if (m.includes('auth/popup-blocked'))
+    return 'Popup was blocked by your browser. Allow popups for cvin.bio or use email sign-in below.';
+  if (m.includes('auth/cancelled-popup-request'))
+    return 'Another sign-in attempt is already open. Please finish or close that window.';
+  if (m.includes('auth/unauthorized-domain'))
+    return 'This domain is not authorized for Google sign-in yet. Please use email sign-in below.';
+  if (m.includes('auth/network-request-failed'))
+    return 'Network error while contacting Google sign-in. Check your connection and try again.';
   if (m.includes('popup'))
     return 'Sign-in popup was blocked or closed. Please try again.';
   if (m.includes('signup is disabled') || m.includes('signups not allowed'))

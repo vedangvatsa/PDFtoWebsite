@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import {
@@ -17,6 +17,7 @@ import { Icons } from '@/components/icons';
 import { GoogleIcon } from '@/components/google-icon';
 import { EMAIL_OTP_LENGTH, friendlyAuthError, normalizeEmailOtp } from '@/lib/auth-utils';
 import {
+  preloadFirebaseClient,
   signInWithFirebaseCustomToken,
   signInWithFirebaseGoogle,
   type FirebaseAuthUser,
@@ -41,17 +42,25 @@ export function LoginDialog({
   const [isVerifying, setIsVerifying] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [emailSent, setEmailSent] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const { toast } = useToast();
   const router = useRouter();
 
+  useEffect(() => {
+    if (open) preloadFirebaseClient();
+  }, [open]);
+
   const handleSendEmail = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAuthError(null);
     setIsLoading(true);
     const result = await postAuthOtp({ action: 'send', email, create: allowSignup });
     if (!result.ok) {
+      const msg = friendlyAuthError(result.message);
+      setAuthError(msg);
       posthog.capture(AUTH_EVENTS.MAGIC_LINK_FAILED, { error: result.message, from: 'login_dialog' });
-      toast({ variant: 'destructive', title: 'Error', description: friendlyAuthError(result.message) });
+      toast({ variant: 'destructive', title: 'Error', description: msg });
     } else {
       posthog.capture(AUTH_EVENTS.MAGIC_LINK_SENT, { from: 'login_dialog' });
       setEmailSent(true);
@@ -140,10 +149,15 @@ export function LoginDialog({
   };
 
   const handleGoogleAuth = async () => {
+    setAuthError(null);
     setIsGoogleLoading(true);
     posthog.capture(AUTH_EVENTS.GOOGLE_CLICKED, { from: 'login_dialog' });
     try {
       const fbUser = await signInWithFirebaseGoogle();
+      if (!fbUser) {
+        // Redirect fallback started; browser is navigating to Google.
+        return;
+      }
       await ensureFirebaseProfile(fbUser);
       posthog.capture(AUTH_EVENTS.COMPLETED, { auth_method: 'google' });
       setOpen(false);
@@ -151,13 +165,14 @@ export function LoginDialog({
       window.addEventListener('pageshow', () => setIsGoogleLoading(false), { once: true });
     } catch (err) {
       console.error('Client-side Google Auth error:', err);
-      posthog.capture(AUTH_EVENTS.GOOGLE_FAILED, {
-        error: err instanceof Error ? err.message : String(err),
-      });
+      const raw = err instanceof Error ? err.message : String(err);
+      const msg = friendlyAuthError(raw);
+      setAuthError(msg);
+      posthog.capture(AUTH_EVENTS.GOOGLE_FAILED, { error: raw });
       toast({
         variant: 'destructive',
         title: 'Authentication Error',
-        description: err instanceof Error ? err.message : 'An unexpected error occurred during Google sign-in.',
+        description: msg,
       });
       setIsGoogleLoading(false);
     }
@@ -167,6 +182,7 @@ export function LoginDialog({
     setOpen(isOpen);
     if (!isOpen) {
       setEmailSent(false);
+      setAuthError(null);
       setEmail('');
       setCode('');
     }
@@ -229,6 +245,11 @@ export function LoginDialog({
           </div>
         ) : (
           <div className="grid gap-4 py-2">
+            {authError ? (
+              <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {authError}
+              </p>
+            ) : null}
             <Button variant="outline" className="w-full" onClick={handleGoogleAuth} disabled={isGoogleLoading}>
               {isGoogleLoading ? <Icons.logo className="mr-2 h-4 w-4 animate-spin" /> : <GoogleIcon />}
               Continue with Google

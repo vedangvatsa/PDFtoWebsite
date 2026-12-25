@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
 import { createClient } from '../utils/supabase/client';
 import type { User } from '@supabase/supabase-js';
-import { onFirebaseAuthChange, type FirebaseAuthUser } from '@/lib/firebase';
+import { getFirebaseRedirectUser, onFirebaseAuthChange, type FirebaseAuthUser } from '@/lib/firebase';
 
 // Re-export what the app expects
 export interface UserHookResult { 
@@ -40,6 +40,11 @@ export function SupabaseClientProvider({ children }: { children: React.ReactNode
     let active = true;
     let unsubFb: (() => void) | undefined;
 
+    // Never let a slow/unhealthy Supabase auth check block Firebase Auth hydration indefinitely.
+    const sbTimeout = setTimeout(() => {
+      if (active) setSbReady(true);
+    }, 6000);
+
     supabase.auth.getUser()
       .then(({ data }) => {
         if (active) setSbUser(data.user);
@@ -49,6 +54,7 @@ export function SupabaseClientProvider({ children }: { children: React.ReactNode
         if (active) setSbUser(null);
       })
       .finally(() => {
+        clearTimeout(sbTimeout);
         if (active) setSbReady(true);
       });
 
@@ -57,6 +63,14 @@ export function SupabaseClientProvider({ children }: { children: React.ReactNode
         if (active) setSbUser(session?.user ?? null);
       }
     );
+
+    // Pick up any fallback signInWithRedirect result seamlessly.
+    getFirebaseRedirectUser().then((redirectUser) => {
+      if (active && redirectUser) {
+        setFbUser(mapFirebaseUser(redirectUser));
+        setFbReady(true);
+      }
+    });
 
     onFirebaseAuthChange((u) => {
       if (!active) return;
@@ -69,6 +83,7 @@ export function SupabaseClientProvider({ children }: { children: React.ReactNode
 
     return () => {
       active = false;
+      clearTimeout(sbTimeout);
       authListener.subscription.unsubscribe();
       if (unsubFb) unsubFb();
     };

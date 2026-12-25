@@ -11,6 +11,7 @@ import { GoogleIcon } from '@/components/google-icon';
 import { EMAIL_OTP_LENGTH, friendlyAuthError, isInAppBrowser, normalizeEmailOtp } from '@/lib/auth-utils';
 import { useUser } from '@/auth';
 import {
+  preloadFirebaseClient,
   signInWithFirebaseCustomToken,
   signInWithFirebaseGoogle,
   type FirebaseAuthUser,
@@ -121,6 +122,7 @@ export default function SignUpForm() {
   }, [searchParams, router, toast, fromParam]);
 
   useEffect(() => {
+    preloadFirebaseClient();
     if (errorParam === 'auth') {
       const description = errorMsgParam
         ? friendlyAuthError(errorMsgParam)
@@ -288,18 +290,22 @@ export default function SignUpForm() {
     posthog.capture(AUTH_EVENTS.GOOGLE_CLICKED, { from: fromParam || 'direct' });
     try {
       const fbUser = await signInWithFirebaseGoogle();
+      if (!fbUser) {
+        // Redirect fallback started; browser is navigating to Google.
+        return;
+      }
       await ensureFirebaseProfile(fbUser);
       posthog.capture(AUTH_EVENTS.COMPLETED, { auth_method: 'google' });
       router.push('/editor');
     } catch (err) {
       console.error('Client-side Google Auth error:', err);
-      posthog.capture(AUTH_EVENTS.GOOGLE_FAILED, {
-        error: err instanceof Error ? err.message : String(err),
-      });
+      const raw = err instanceof Error ? err.message : String(err);
+      const msg = friendlyAuthError(raw);
+      posthog.capture(AUTH_EVENTS.GOOGLE_FAILED, { error: raw });
       toast({
         variant: 'destructive',
         title: 'Authentication Error',
-        description: err instanceof Error ? err.message : 'An unexpected error occurred during Google sign-in.',
+        description: msg,
       });
       setIsGoogleLoading(false);
     }

@@ -22,10 +22,14 @@ export interface FirebaseAuthUser {
   delete: () => Promise<void>;
 }
 
-let cachedPromise: Promise<{ appMod: any; authMod: any; auth: any } | null> | null = null;
+type FirebaseCtx = { appMod: any; authMod: any; auth: any };
 
-async function loadFirebaseClient() {
+let cachedCtx: FirebaseCtx | null = null;
+let cachedPromise: Promise<FirebaseCtx | null> | null = null;
+
+async function loadFirebaseClient(): Promise<FirebaseCtx | null> {
   if (typeof window === 'undefined') return null;
+  if (cachedCtx) return cachedCtx;
   if (!cachedPromise) {
     cachedPromise = (async () => {
       const [appMod, authMod] = await Promise.all([
@@ -34,7 +38,8 @@ async function loadFirebaseClient() {
       ]);
       const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(firebaseConfig);
       const auth = authMod.getAuth(app);
-      return { appMod, authMod, auth };
+      cachedCtx = { appMod, authMod, auth };
+      return cachedCtx;
     })().catch((err) => {
       cachedPromise = null;
       throw err;
@@ -43,12 +48,52 @@ async function loadFirebaseClient() {
   return cachedPromise;
 }
 
-export async function signInWithFirebaseGoogle(): Promise<FirebaseAuthUser> {
-  const ctx = await loadFirebaseClient();
-  if (!ctx) throw new Error('Browser environment required');
-  const provider = new ctx.authMod.GoogleAuthProvider();
-  const cred = await ctx.authMod.signInWithPopup(ctx.auth, provider);
-  return cred.user as FirebaseAuthUser;
+/** Eagerly load Firebase Auth CDN modules so button clicks can open popups synchronously. */
+export function preloadFirebaseClient(): void {
+  if (typeof window === 'undefined' || cachedCtx) return;
+  loadFirebaseClient().catch(() => {});
+}
+
+export async function signInWithFirebaseGoogle(): Promise<FirebaseAuthUser | null> {
+  if (typeof window === 'undefined') throw new Error('Browser environment required');
+  // When Firebase is already preloaded, invoke signInWithPopup synchronously in
+  // the click turn (zero await beforehand) so Safari/iOS keeps user activation.
+  let ctx = cachedCtx;
+  let popupPromise: Promise<any>;
+  if (ctx) {
+    const provider = new ctx.authMod.GoogleAuthProvider();
+    popupPromise = ctx.authMod.signInWithPopup(ctx.auth, provider);
+  } else {
+    ctx = await loadFirebaseClient();
+    if (!ctx) throw new Error('Browser environment required');
+    const provider = new ctx.authMod.GoogleAuthProvider();
+    popupPromise = ctx.authMod.signInWithPopup(ctx.auth, provider);
+  }
+
+  try {
+    const cred = await popupPromise;
+    return cred.user as FirebaseAuthUser;
+  } catch (err: any) {
+    const code = String(err?.code || '');
+    if (code === 'auth/popup-blocked') {
+      // Fall back to redirect flow so users behind strict popup blockers can still sign in.
+      const provider = new ctx.authMod.GoogleAuthProvider();
+      await ctx.authMod.signInWithRedirect(ctx.auth, provider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function getFirebaseRedirectUser(): Promise<FirebaseAuthUser | null> {
+  try {
+    const ctx = await loadFirebaseClient();
+    if (!ctx) return null;
+    const cred = await ctx.authMod.getRedirectResult(ctx.auth);
+    return (cred?.user as FirebaseAuthUser) || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function signInWithFirebaseCustomToken(
