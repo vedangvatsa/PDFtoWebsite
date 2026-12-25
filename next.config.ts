@@ -116,17 +116,18 @@ const nextConfigFn = (phase: string): NextConfig => {
               key: 'Content-Security-Policy',
               value: [
                 "default-src 'self'",
-                "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://us.i.posthog.com https://us-assets.i.posthog.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com",
+                "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://us.i.posthog.com https://us-assets.i.posthog.com https://static.cloudflareinsights.com https://*.clarity.ms https://c.bing.com https://apis.google.com https://*.firebaseapp.com",
                 "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
                 "font-src 'self' https://fonts.gstatic.com https://basemaps.cartocdn.com",
                 "img-src 'self' data: blob: https: http:",
-                "connect-src 'self' https://us.i.posthog.com https://*.supabase.co wss://*.supabase.co https://basemaps.cartocdn.com https://*.cartocdn.com https://*.clarity.ms https://c.bing.com",
+                "connect-src 'self' https://us.i.posthog.com https://*.supabase.co wss://*.supabase.co https://basemaps.cartocdn.com https://*.cartocdn.com https://*.clarity.ms https://c.bing.com https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://apis.google.com",
+                "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
                 "worker-src 'self' blob:",
-                "child-src blob:",
+                "child-src blob: https://*.firebaseapp.com https://accounts.google.com",
                 "frame-ancestors 'self'",
                 "base-uri 'self'",
-                // Allow OAuth redirects (Google + Supabase) after Continue with Google
-                "form-action 'self' https://accounts.google.com https://*.google.com https://*.supabase.co",
+                // Allow OAuth redirects (Google + Supabase + Firebase) after Continue with Google
+                "form-action 'self' https://accounts.google.com https://*.google.com https://*.supabase.co https://*.firebaseapp.com",
               ].join('; '),
             },
           ],
