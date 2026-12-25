@@ -1,34 +1,122 @@
 'use client';
 
-import type { User } from '@supabase/supabase-js';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { User, SupabaseClient } from '@supabase/supabase-js';
 import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  query,
-  setDoc,
-  where,
-} from 'firebase/firestore';
-import { firebaseAuth, firestoreDb } from '@/lib/firebase';
+  FIREBASE_PROJECT_ID,
+  deleteCurrentFirebaseUser,
+  firebaseSignOut,
+  getFirebaseIdToken,
+} from '@/lib/firebase';
 
 export function isFirebaseUser(user: User | null | undefined): boolean {
   return user?.app_metadata?.provider === 'firebase';
 }
 
+const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
+
+function decodeFirestoreValue(v: any): any {
+  if (!v || typeof v !== 'object') return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return Number(v.doubleValue);
+  if ('booleanValue' in v) return Boolean(v.booleanValue);
+  if ('nullValue' in v) return null;
+  if ('arrayValue' in v) return (v.arrayValue?.values || []).map(decodeFirestoreValue);
+  if ('mapValue' in v) {
+    const out: Record<string, any> = {};
+    for (const [k, val] of Object.entries(v.mapValue?.fields || {})) {
+      out[k] = decodeFirestoreValue(val);
+    }
+    return out;
+  }
+  return null;
+}
+
+function encodeFirestoreValue(v: any): any {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (typeof v === 'string') return { stringValue: v };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') {
+    return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  }
+  if (Array.isArray(v)) {
+    return { arrayValue: { values: v.map(encodeFirestoreValue) } };
+  }
+  if (typeof v === 'object') {
+    const fields: Record<string, any> = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (val !== undefined) fields[k] = encodeFirestoreValue(val);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(v) };
+}
+
+function decodeDocFields(fields: Record<string, any> | undefined): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [k, val] of Object.entries(fields || {})) {
+    out[k] = decodeFirestoreValue(val);
+  }
+  return out;
+}
+
+async function fsGetProfileById(uid: string): Promise<any | null> {
+  const token = await getFirebaseIdToken();
+  const headers: Record<string, string> = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${FIRESTORE_BASE}/profiles/${encodeURIComponent(uid)}`, { headers });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Firestore read failed (${res.status})`);
+  const doc = await res.json();
+  return doc?.fields ? decodeDocFields(doc.fields) : null;
+}
+
+async function fsWriteProfileById(uid: string, merged: Record<string, any>): Promise<void> {
+  const token = await getFirebaseIdToken();
+  if (!token) throw new Error('Not signed in with Firebase');
+  const fields: Record<string, any> = {};
+  for (const [k, val] of Object.entries(merged)) {
+    if (val !== undefined) fields[k] = encodeFirestoreValue(val);
+  }
+  const res = await fetch(`${FIRESTORE_BASE}/profiles/${encodeURIComponent(uid)}`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ fields }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Firestore write failed (${res.status}): ${errText.slice(0, 160)}`);
+  }
+}
+
 export async function isSlugTakenFirestore(slug: string, selfUserId?: string): Promise<boolean> {
   try {
-    const q = query(
-      collection(firestoreDb, 'profiles'),
-      where('username', '==', slug),
-      limit(1)
-    );
-    const snap = await getDocs(q);
-    if (snap.empty) return false;
-    return snap.docs[0].id !== selfUserId;
+    const res = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'profiles' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'username' },
+              op: 'EQUAL',
+              value: { stringValue: slug },
+            },
+          },
+          limit: 1,
+        },
+      }),
+    });
+    if (!res.ok) return false;
+    const rows = await res.json();
+    const doc = Array.isArray(rows) ? rows.find((r: any) => r.document)?.document : null;
+    if (!doc?.name) return false;
+    const docId = String(doc.name).split('/').pop();
+    return Boolean(docId && docId !== selfUserId);
   } catch {
     return false;
   }
@@ -81,8 +169,7 @@ export async function isSlugTakenEverywhere(
 
 export async function fetchOwnProfile(supabase: SupabaseClient, user: User): Promise<any | null> {
   if (isFirebaseUser(user)) {
-    const snap = await getDoc(doc(firestoreDb, 'profiles', user.id));
-    return snap.exists() ? snap.data() : null;
+    return await fsGetProfileById(user.id).catch(() => null);
   }
   try {
     const { data, error } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
@@ -90,12 +177,7 @@ export async function fetchOwnProfile(supabase: SupabaseClient, user: User): Pro
   } catch {
     // Fall back to Firestore if Supabase is unavailable
   }
-  try {
-    const snap = await getDoc(doc(firestoreDb, 'profiles', user.id));
-    return snap.exists() ? snap.data() : null;
-  } catch {
-    return null;
-  }
+  return await fsGetProfileById(user.id).catch(() => null);
 }
 
 function normalizeForFirestore(user: User, raw: Record<string, any>) {
@@ -119,11 +201,9 @@ export async function upsertOwnProfile(
 ): Promise<{ error: Error | null }> {
   if (isFirebaseUser(user)) {
     try {
-      const ref = doc(firestoreDb, 'profiles', user.id);
-      const snap = await getDoc(ref);
-      const existing = snap.exists() ? snap.data() : {};
+      const existing = (await fsGetProfileById(user.id).catch(() => null)) || {};
       const merged = normalizeForFirestore(user, { ...existing, ...payload });
-      await setDoc(ref, merged, { merge: true });
+      await fsWriteProfileById(user.id, merged);
       return { error: null };
     } catch (err: any) {
       return { error: err instanceof Error ? err : new Error(String(err)) };
@@ -137,16 +217,7 @@ export async function upsertOwnProfile(
   } catch (err: any) {
     sbErr = err instanceof Error ? err : new Error(String(err));
   }
-
-  try {
-    const ref = doc(firestoreDb, 'profiles', user.id);
-    const snap = await getDoc(ref);
-    const existing = snap.exists() ? snap.data() : {};
-    await setDoc(ref, normalizeForFirestore(user, { ...existing, ...payload }), { merge: true });
-    return { error: null };
-  } catch {
-    return { error: sbErr };
-  }
+  return { error: sbErr };
 }
 
 export async function updateOwnProfile(
@@ -157,33 +228,25 @@ export async function updateOwnProfile(
   if (isFirebaseUser(user)) {
     return upsertOwnProfile(supabase, user, patch);
   }
-
-  let sbErr: Error | null = null;
   try {
     const { error } = await supabase.from('profiles').update(patch).eq('id', user.id);
-    if (error) sbErr = new Error(error.message);
+    return { error: error ? new Error(error.message) : null };
   } catch (err: any) {
-    sbErr = err instanceof Error ? err : new Error(String(err));
-  }
-
-  try {
-    const ref = doc(firestoreDb, 'profiles', user.id);
-    const snap = await getDoc(ref);
-    const existing = snap.exists() ? snap.data() : {};
-    await setDoc(ref, normalizeForFirestore(user, { ...existing, ...patch }), { merge: true });
-    return { error: null };
-  } catch {
-    return { error: sbErr };
+    return { error: err instanceof Error ? err : new Error(String(err)) };
   }
 }
 
 export async function deleteFirebaseOwnAccount(user: User) {
-  await deleteDoc(doc(firestoreDb, 'profiles', user.id));
-  if (firebaseAuth.currentUser) {
-    await firebaseAuth.currentUser.delete();
+  const token = await getFirebaseIdToken();
+  if (token) {
+    await fetch(`${FIRESTORE_BASE}/profiles/${encodeURIComponent(user.id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
   }
+  await deleteCurrentFirebaseUser();
 }
 
 export async function signOutEverywhere(supabase: SupabaseClient) {
-  await Promise.allSettled([firebaseAuth.signOut(), supabase.auth.signOut()]);
+  await Promise.allSettled([firebaseSignOut(), supabase.auth.signOut()]);
 }

@@ -16,10 +16,8 @@ import { useToast } from '@/hooks/use-toast';
 import { Icons } from '@/components/icons';
 import { GoogleIcon } from '@/components/google-icon';
 import { EMAIL_OTP_LENGTH, friendlyAuthError, normalizeEmailOtp } from '@/lib/auth-utils';
-import { signInWithPopup } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { firebaseAuth, googleProvider, firestoreDb } from '@/lib/firebase';
-import { mintUniqueSlugEverywhere } from '@/lib/profile-store';
+import { signInWithFirebaseGoogle } from '@/lib/firebase';
+import { mintUniqueSlugEverywhere, upsertOwnProfile, fetchOwnProfile } from '@/lib/profile-store';
 import { createClient } from '@/utils/supabase/client';
 import { postAuthOtp } from '@/lib/auth-otp-client';
 import { Mail } from 'lucide-react';
@@ -94,15 +92,24 @@ export function LoginDialog({
     setIsGoogleLoading(true);
     posthog.capture(AUTH_EVENTS.GOOGLE_CLICKED, { from: 'login_dialog' });
     try {
-      const cred = await signInWithPopup(firebaseAuth, googleProvider);
-      const fbUser = cred.user;
-      const profileRef = doc(firestoreDb, 'profiles', fbUser.uid);
-      const snap = await getDoc(profileRef);
-      if (!snap.exists()) {
+      const fbUser = await signInWithFirebaseGoogle();
+      const supabase = createClient();
+      const pseudoUser = {
+        id: fbUser.uid,
+        email: fbUser.email || '',
+        app_metadata: { provider: 'firebase' },
+        user_metadata: {
+          full_name: fbUser.displayName || '',
+          name: fbUser.displayName || '',
+          avatar_url: fbUser.photoURL || '',
+        },
+      } as any;
+      const existing = await fetchOwnProfile(supabase, pseudoUser);
+      if (!existing) {
         const baseName = (fbUser.displayName || fbUser.email?.split('@')[0] || 'profile').trim() || 'User';
         const firstWord = baseName.toLowerCase().split(/\s+/)[0]?.replace(/[^a-z0-9]/g, '') || 'profile';
-        const uniqueSlug = await mintUniqueSlugEverywhere(createClient(), firstWord, fbUser.uid);
-        await setDoc(profileRef, {
+        const uniqueSlug = await mintUniqueSlugEverywhere(supabase, firstWord, fbUser.uid);
+        await upsertOwnProfile(supabase, pseudoUser, {
           id: fbUser.uid,
           username: uniqueSlug,
           full_name: baseName.slice(0, 200),
@@ -114,7 +121,6 @@ export function LoginDialog({
           custom_sections: [],
           profile_picture_url: fbUser.photoURL || '',
           created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
         });
       }
       posthog.capture(AUTH_EVENTS.COMPLETED, { auth_method: 'google' });

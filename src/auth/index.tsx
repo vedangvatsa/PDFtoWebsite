@@ -3,8 +3,7 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
 import { createClient } from '../utils/supabase/client';
 import type { User } from '@supabase/supabase-js';
-import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
-import { firebaseAuth } from '@/lib/firebase';
+import { onFirebaseAuthChange, type FirebaseAuthUser } from '@/lib/firebase';
 
 // Re-export what the app expects
 export interface UserHookResult { 
@@ -15,7 +14,7 @@ export interface UserHookResult {
 
 export const AuthContext = createContext<UserHookResult | undefined>(undefined);
 
-function mapFirebaseUser(fbUser: FirebaseUser): User {
+function mapFirebaseUser(fbUser: FirebaseAuthUser): User {
   return {
     id: fbUser.uid,
     email: fbUser.email || '',
@@ -38,32 +37,40 @@ export function SupabaseClientProvider({ children }: { children: React.ReactNode
   const supabase = createClient();
 
   useEffect(() => {
+    let active = true;
+    let unsubFb: (() => void) | undefined;
+
     supabase.auth.getUser()
       .then(({ data }) => {
-        setSbUser(data.user);
+        if (active) setSbUser(data.user);
       })
       .catch((err) => {
         console.error('Supabase auth retrieval failed:', err);
-        setSbUser(null);
+        if (active) setSbUser(null);
       })
       .finally(() => {
-        setSbReady(true);
+        if (active) setSbReady(true);
       });
 
     const { data: authListener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
-        setSbUser(session?.user ?? null);
+        if (active) setSbUser(session?.user ?? null);
       }
     );
 
-    const unsubFirebase = onAuthStateChanged(firebaseAuth, (u) => {
+    onFirebaseAuthChange((u) => {
+      if (!active) return;
       setFbUser(u ? mapFirebaseUser(u) : null);
       setFbReady(true);
+    }).then((unsub) => {
+      if (active) unsubFb = unsub;
+      else unsub();
     });
 
     return () => {
+      active = false;
       authListener.subscription.unsubscribe();
-      unsubFirebase();
+      if (unsubFb) unsubFb();
     };
   }, [supabase.auth]);
 
