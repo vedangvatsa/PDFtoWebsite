@@ -10,7 +10,7 @@ function request(path = '/about', options = {}) {
 describe('lightweight routing preserves representations', () => {
   it('bounds arbitrary paths to a stable finite render pool', () => {
     const names = new Set(Array.from({ length: 5000 }, (_, i) => renderShard(`/person-${i}`)));
-    assert.equal(names.size, 4);
+    assert.equal(names.size, 8);
     assert.equal(renderShard('/jobs'), renderShard('/jobs'));
   });
   it('creates and resolves AI actor IDs in the same supported jurisdiction', () => {
@@ -28,9 +28,9 @@ describe('lightweight routing preserves representations', () => {
       jurisdiction() { throw new Error('Jurisdiction restrictions are not implemented in workerd.'); },
       idFromName(name) { return name; }, get(id) { return id; },
     };
-    assert.equal(rendererStub(namespace, '/jobs', 4, AI_RENDER_LOCATION), renderShard('/jobs'));
+    assert.equal(rendererStub(namespace, '/jobs', 8, AI_RENDER_LOCATION), renderShard('/jobs'));
     namespace.jurisdiction = () => { throw new Error('jurisdiction unavailable'); };
-    assert.throws(() => rendererStub(namespace, '/jobs', 4, AI_RENDER_LOCATION), /jurisdiction unavailable/);
+    assert.throws(() => rendererStub(namespace, '/jobs', 8, AI_RENDER_LOCATION), /jurisdiction unavailable/);
   });
   it('allows normal public HTML and tracking params', () => {
     assert.equal(canServeStaticHtml(request()), true);

@@ -4,7 +4,7 @@ import { rendererStub, RENDER_POOL_SIZE, AI_RENDER_LOCATION } from './src/lib/re
 export { DOQueueHandler } from './.open-next/.build/durable-objects/queue.js';
 
 export class AppRenderer extends DurableObject {
-  #capacity = new RenderCapacity(4);
+  #capacity = new RenderCapacity(8);
   fetch(request) {
     return this.#capacity.run(async () => {
       // Next.js initializes only inside the DO's 30-second CPU budget.

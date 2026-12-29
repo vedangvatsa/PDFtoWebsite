@@ -1,5 +1,5 @@
 /** Fixed pool sizes prevent arbitrary URLs from creating unbounded actors. */
-export const RENDER_POOL_SIZE = 4;
+export const RENDER_POOL_SIZE = 8;
 export const PARSER_POOL_SIZE = 2;
 export const IMAGE_POOL_SIZE = 2;
 // Gemini rejects some APAC egress locations. Both the app (autofill) and parser
